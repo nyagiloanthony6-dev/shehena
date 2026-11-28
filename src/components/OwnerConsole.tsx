@@ -24,7 +24,7 @@ type Staff = { id: string; company_id: string; full_name: string; email: string;
 type Lead = { id: number; created_at: string; name: string; company: string; phone: string; email: string; region: string; trucks: string; message: string; source: string; status: string };
 type Audit = { id: number; at: string; owner_email: string; company_id: string | null; action: string; detail: Record<string, unknown> };
 export interface OwnerData {
-  sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null };
+  sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number> };
   me: string; hasCompany: boolean; error: string;
   companies: Company[]; accounts: Account[]; stats: Stat[]; staff: Staff[]; audit: Audit[]; leads: Lead[]; siteUrl: string;
   settings: { signup_open: boolean; announcement: string; announcement_updated_at: string | null } & BillingSettings;
@@ -45,6 +45,7 @@ const ACTIONS: Record<string, string> = {
   "agent.earned": "Commission earned", "agent.line": "Added allowance / adjustment", "agent.line_removed": "Removed allowance / adjustment",
   "agent.payout": "Paid a salesperson", "agent.payout_removed": "Removed a payout",
 };
+const LOW_SMS = 100;
 const daysAgo = (iso?: string | null) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : null);
 const ago = (iso?: string | null) => { const d = daysAgo(iso); return d === null ? "—" : d < 1 ? "Today" : d === 1 ? "Yesterday" : `${d} days ago`; };
 function tempPassword() {
@@ -64,9 +65,9 @@ function dueText(r: Row) {
   return `due since ${dayLabel(r.bill.due)}`;
 }
 
-type Page = "overview" | "clients" | "billing" | "sales" | "demos" | "settings" | "activity";
+type Page = "overview" | "clients" | "billing" | "sms" | "sales" | "demos" | "settings" | "activity";
 type Attn = { tone: "bad" | "warn" | "info" | "good"; icon: string; title: string; sub: string; act: string; go: () => void };
-type IconName = "home" | "clients" | "money" | "people" | "chat" | "gear" | "clock";
+type IconName = "home" | "clients" | "money" | "sms" | "people" | "chat" | "gear" | "clock";
 
 /** "2026-11" for this month (0), last month (-1)… in Tanzania time. */
 function monthKey(offset = 0) {
@@ -88,6 +89,7 @@ function OcIcon({ name }: { name: IconName }) {
     money: <path d="M12 3v18M17 7H9.5a3 3 0 0 0 0 6h5a3 3 0 0 1 0 6H6" />,
     people: <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6" /></>,
     chat: <path d="M4 4h16v12H8l-4 4z" />,
+    sms: <><rect x="6" y="2.5" width="12" height="19" rx="2.5" /><path d="M9.5 7.5h5M9.5 11h5M9.5 14.5h3" /></>,
     gear: <><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></>,
     clock: <path d="M12 8v4l3 2M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" />,
   };
@@ -148,7 +150,9 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<"" | Status | "quiet">("");
   const [adding, setAdding] = useState(false);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenIdRaw] = useState<string | null>(null);
+  const [openTab, setOpenTab] = useState<SheetTab>("overview");
+  const setOpenId = (id: string | null, tab: SheetTab = "overview") => { setOpenTab(tab); setOpenIdRaw(id); };
   const [agentId, setAgentId] = useState<string | null>(null);
   const [page, setPage] = useState<Page>("overview");
   const [menu, setMenu] = useState(false);
@@ -205,19 +209,22 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
   const openLeads = data.leads.filter((l) => !["won", "lost"].includes(l.status)).length;
   const in7 = addDays(today(), 7), in5 = addDays(today(), 5);
   const attention: Attn[] = [
-    ...rows.filter((r) => r.acc.status === "overdue").map((r): Attn => ({ tone: "bad", icon: "!", title: `${r.name} is overdue`, sub: `TZS ${tzs(r.bill.fee)} a month${r.bill.suspend_on ? ` · suspends on ${dayLabel(r.bill.suspend_on)}` : ""}`, act: "Record payment", go: () => setOpenId(r.id) })),
+    ...rows.filter((r) => r.acc.status === "overdue").map((r): Attn => ({ tone: "bad", icon: "!", title: `${r.name} is overdue`, sub: `TZS ${tzs(r.bill.fee)} a month${r.bill.suspend_on ? ` · suspends on ${dayLabel(r.bill.suspend_on)}` : ""}`, act: "Record payment", go: () => setOpenId(r.id, "billing") })),
     ...rows.filter((r) => r.acc.status === "trial" && r.bill.due && r.bill.due <= in7).map((r): Attn => ({ tone: "info", icon: `${Math.max(0, daysAgo(r.bill.due) === null ? 0 : -(daysAgo(r.bill.due) as number))}d`, title: `${r.name}'s trial ends ${dayLabel(r.bill.due as string)}`, sub: `${r.bill.trucks} truck${r.bill.trucks === 1 ? "" : "s"} used · ${r.st.ship_month} consignments this month`, act: "Open", go: () => setOpenId(r.id) })),
     ...rows.filter((r) => r.acc.status === "active" && r.bill.due && r.bill.due <= in5).map((r): Attn => ({ tone: "warn", icon: "TZS", title: `${r.name} pays on ${dayLabel(r.bill.due as string)}`, sub: `TZS ${tzs(r.bill.fee)} due`, act: "Open", go: () => setOpenId(r.id) })),
     ...quiet.map((r): Attn => ({ tone: "warn", icon: "zz", title: `${r.name} quiet ${daysAgo(r.st.last_activity)} days`, sub: `last activity ${fmtDate(r.st.last_activity || r.created_at).slice(0, 11)}`, act: "Open", go: () => setOpenId(r.id) })),
     ...rows.filter((r) => { const c = r as unknown as { sms_sender?: string | null; sms_sender_request?: string | null }; return !!c.sms_sender_request && c.sms_sender_request !== c.sms_sender; })
-      .map((r): Attn => ({ tone: "info", icon: "SMS", title: `${r.name} wants SMS sender "${(r as unknown as { sms_sender_request: string }).sms_sender_request}"`, sub: "Register it with NextSMS, then approve it", act: "Open", go: () => setOpenId(r.id) })),
+      .map((r): Attn => ({ tone: "info", icon: "SMS", title: `${r.name} wants SMS sender "${(r as unknown as { sms_sender_request: string }).sms_sender_request}"`, sub: "Register it with NextSMS, then approve it", act: "Open", go: () => setOpenId(r.id, "sms") })),
+    ...rows.filter((r) => r.acc.status !== "suspended" && r.acc.sms_balance != null && Number(r.acc.sms_balance) < LOW_SMS && (data.sms?.sentMonth?.[r.id] || 0) > 0)
+      .map((r): Attn => ({ tone: "warn", icon: "SMS", title: `${r.name} has ${Number(r.acc.sms_balance || 0)} SMS left`, sub: `${(data.sms?.sentMonth?.[r.id] || 0).toLocaleString("en-US")} SMS used this month · offer a bundle`, act: "Recharge", go: () => setOpenId(r.id, "sms") })),
     ...(newLeads ? [{ tone: "good", icon: "+", title: `${newLeads} new demo request${newLeads === 1 ? "" : "s"}`, sub: data.leads.filter((l) => l.status === "new").slice(0, 3).map((l) => l.company || l.name).join(", "), act: "View", go: () => setPage("demos") } as Attn] : []),
   ];
   const top = [...rows].filter((r) => r.acc.status !== "suspended").sort((x, y) => y.st.ship_month - x.st.ship_month || y.st.billed_month - x.st.billed_month).slice(0, 5);
   const topMax = Math.max(1, ...top.map((r) => r.st.ship_month));
+  const smsLow = rows.filter((r) => r.acc.status !== "suspended" && r.acc.sms_balance != null && Number(r.acc.sms_balance) < LOW_SMS && (data.sms?.sentMonth?.[r.id] || 0) > 0).length;
   const billingDue = count("overdue") + rows.filter((r) => r.acc.status === "active" && r.bill.due && r.bill.due <= in5).length;
   const NAV: [Page, string, IconName, number?][] = [
-    ["overview", "Overview", "home"], ["clients", "Clients", "clients", rows.length], ["billing", "Billing & payments", "money", billingDue || undefined],
+    ["overview", "Overview", "home"], ["clients", "Clients", "clients", rows.length], ["billing", "Billing & payments", "money", billingDue || undefined], ["sms", "SMS", "sms", smsLow || undefined],
     ["sales", "Sales team", "people"], ["demos", "Demo requests", "chat", openLeads || undefined], ["settings", "Settings", "gear"], ["activity", "Activity log", "clock"],
   ];
   const hour = Number(new Date().toLocaleString("en-GB", { hour: "numeric", hour12: false, timeZone: "Africa/Dar_es_Salaam" }));
@@ -364,16 +371,6 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
             <div className="oc-card"><div className="lbl">Received this month</div><div className="big">{tzs(received)}<small>TZS</small></div><Delta now={received} before={receivedLast} label={mName(lastMonth)} /></div>
             <div className={`oc-card${owed ? " warn" : ""}`}><div className="lbl">Overdue</div><div className="big">{count("overdue")}</div><div className="sub">{owed ? `TZS ${tzs(owed)} a month unpaid` : "Nobody is overdue"}</div></div>
           </div>
-          <div className={`oc-card${data.sms && data.sms.configured && (data.sms.balance ?? 0) < 1000 ? " warn" : ""}`} style={{ marginTop: 14 }}>
-            <div className="lbl">NextSMS account</div>
-            {data.sms?.configured
-              ? <><div className="big">{data.sms.balance != null ? data.sms.balance.toLocaleString("en-US") : "—"}<small>SMS left</small></div>
-                  {data.sms.error ? <div className="err" style={{ margin: "4px 0" }}>{data.sms.error}</div> : data.sms.balance != null ? <div className="sub" style={{ color: "var(--good)" }}>✓ Login accepted by NextSMS</div> : null}
-                  <div className="sub">Sender name {data.sms.sender || "not set (NEXTSMS_SENDER_ID)"}{data.sms.test ? " · TEST MODE: nothing is delivered" : ""} · clients hold {rows.reduce((a, r) => a + Number(r.acc.sms_balance || 0), 0).toLocaleString("en-US")} SMS in bundles</div></>
-              : <div className="sub">Not connected yet. Enter your NextSMS login below.</div>}
-            <ConnectSms busy={pending} run={run} sms={data.sms} />
-            {data.sms?.configured && <TestSms busy={pending} run={run} sender={data.sms?.sender} />}
-          </div>
           <div className="oc-card" style={{ marginTop: 14 }}>
             <div className="oc-hd"><h2>Payments received</h2><span className="sub">Newest first · record new payments from a client&apos;s details</span></div>
             {data.payments.length ? (
@@ -395,6 +392,8 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
           </div>
           <Pricing settings={data.settings} rows={rows} busy={pending} run={run} />
         </>}
+
+        {page === "sms" && <SmsPage data={data} rows={rows} busy={pending} run={run} open={(id) => setOpenId(id, "sms")} />}
 
         {page === "sales" && <><div className="oc-head"><div><h1>Sales team</h1><div className="sub">Salespeople, the clients they brought, and what they earn.</div></div></div><SalesTeam data={data} rows={rows} busy={pending} run={run} open={(id) => setAgentId(id)} /></>}
 
@@ -427,7 +426,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
         <>
           <div className="scrim" onClick={() => setOpenId(null)} />
           <aside className="sheet wide" aria-label={open.name}>
-            <CompanySheet key={open.id} r={open} agents={data.agents} settings={data.settings} audit={data.audit.filter((a) => a.company_id === open.id)} busy={pending} run={run} close={() => setOpenId(null)} smsShared={data.sms?.sender} smsKeys={data.sms?.keys} />
+            <CompanySheet key={open.id + openTab} tab0={openTab} r={open} agents={data.agents} settings={data.settings} audit={data.audit.filter((a) => a.company_id === open.id)} busy={pending} run={run} close={() => setOpenId(null)} smsShared={data.sms?.sender} smsKeys={data.sms?.keys} />
           </aside>
         </>
       )}
@@ -620,29 +619,40 @@ function DeleteCompany({ r, busy, run, close }: { r: Row; busy: boolean; run: Ru
   );
 }
 
-function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared, smsKeys }: {
-  r: Row; agents: Agent[]; settings: BillingSettings; audit: Audit[]; busy: boolean; close: () => void; run: Run; smsShared?: string; smsKeys?: string[] | null;
+export type SheetTab = "overview" | "billing" | "sms" | "trucks" | "staff" | "history";
+function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared, smsKeys, tab0 }: {
+  r: Row; agents: Agent[]; settings: BillingSettings; audit: Audit[]; busy: boolean; close: () => void; run: Run; smsShared?: string; smsKeys?: string[] | null; tab0?: SheetTab;
 }) {
   const [notes, setNotes] = useState(r.acc.notes || "");
   const [confirmSuspend, setConfirmSuspend] = useState(false);
   const [pwFor, setPwFor] = useState<string | null>(null);
   const [pw, setPw] = useState("");
+  const [tab, setTab] = useState<SheetTab>(tab0 || "overview");
+  const smsLeft = Number(r.acc.sms_balance || 0);
+  const TABS: [SheetTab, string][] = [["overview", "Overview"], ["billing", "Billing"], ["sms", "SMS"], ["trucks", "Trucks & trips"], ["staff", `Staff · ${r.people.length}`], ["history", "History"]];
   return (
     <>
-      <div className="sheet-h">
-        <div><div className="lbl">Client company{r.account_no ? <> · account <span className="mono">{r.account_no}</span></> : null}</div><h2>{r.name}</h2><div className="sub">{[r.branch, r.phone].filter(Boolean).join(" · ")}</div></div>
-        <button className="btn sm" onClick={close}>Close</button>
-      </div>
-
-      <Trucks companyId={r.id} />
-
-      <div className="sheet-cols">
-        <div className="sheet-col">
-      <Billing r={r} agents={agents} settings={settings} busy={busy} run={run} />
-      <SmsCard r={r} busy={busy} run={run} shared={smsShared} stdPrice={settings.sms_price} keys={smsKeys} />
+      <div className="cs-head">
+        <span className="oc-av lg" style={{ background: avatarColor(r.name) }}>{initials(r.name)}</span>
+        <div className="cs-title">
+          <div className="lbl">Client company{r.account_no ? <> · <span className="mono">{r.account_no}</span></> : null}</div>
+          <h2>{r.name} <StatusPill s={r.acc.status} /></h2>
+          <div className="sub">{[r.branch, r.phone, r.admins[0]?.email].filter(Boolean).join(" · ") || "No contact details"}</div>
         </div>
-        <div className="sheet-col">
+        <button className="btn sm" onClick={close} aria-label="Close">✕ Close</button>
+      </div>
+      <div className="cs-stats">
+        <button onClick={() => setTab("billing")}><span>Pays you</span><b>TZS {tzs(r.bill.fee)}</b><small>{planShort(r.bill)}</small></button>
+        <button onClick={() => setTab("billing")}><span>{r.acc.status === "trial" ? "Trial ends" : "Paid until"}</span><b>{r.bill.due ? dayLabel(r.bill.due) : "—"}</b><small>{(() => { const d = r.bill.due ? -(daysAgo(r.bill.due) ?? 0) : null; return r.acc.status === "overdue" || r.acc.status === "suspended" ? dueText(r) : d === null ? "no payment yet" : d > 0 ? `in ${d} day${d === 1 ? "" : "s"}` : d === 0 ? "today" : dueText(r); })()}</small></button>
+        <button onClick={() => setTab("sms")} className={smsLeft < LOW_SMS ? "low" : ""}><span>SMS left</span><b>{smsLeft.toLocaleString("en-US")}</b><small>{smsLeft < LOW_SMS ? "Low · recharge" : "in bundles"}</small></button>
+        <button onClick={() => setTab("trucks")}><span>This month</span><b>{r.bill.byMonth[monthKey(0)] || 0} trips</b><small>{r.st.ship_month} consignments · {r.bill.trucks} trucks</small></button>
+      </div>
+      <nav className="cs-tabs" role="tablist">
+        {TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>{l}</button>)}
+      </nav>
 
+      {tab === "overview" && <div className="sheet-cols">
+        <div className="sheet-col">
       <div className="card"><h3>Account status</h3>
         <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
           <StatusPill s={r.acc.status} /><span className="sub">since {fmtDate(r.acc.status_changed_at)} · {r.acc.auto_status ? "automatic, from payments" : "set by hand"}</span>
@@ -663,9 +673,14 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
         </div>
         <p className="note">Overdue warns the client&apos;s Admin and CEO. Suspended blocks all access for that company&apos;s staff. Changing the status by hand turns automatic status off until you record a payment or press &quot;Make automatic&quot;.</p>
       </div>
-
       {r.acc.status === "suspended" && <DeleteCompany r={r} busy={busy} run={run} close={close} />}
-
+      <div className="card"><h3>Private notes</h3>
+        <p className="sub" style={{ marginTop: 0 }}>Only Serengeti Labs sees these: contract terms, contact person, payment arrangements.</p>
+        <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <div className="actions"><button className="btn sm primary" disabled={busy || notes === (r.acc.notes || "")} onClick={() => run(() => setCompanyNotes(r.id, notes))}>Save notes</button></div>
+      </div>
+        </div>
+        <div className="sheet-col">
       <div className="card"><h3>This month</h3>
         <dl className="kv">
           <dt>Consignments</dt><dd className="num">{r.st.ship_month} <span className="sub">({r.st.ship_total} all time)</span></dd>
@@ -677,7 +692,12 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
           <dt>Joined</dt><dd>{fmtDate(r.created_at)}</dd>
         </dl>
       </div>
-
+        </div>
+      </div>}
+      {tab === "billing" && <div className="cs-narrow"><Billing r={r} agents={agents} settings={settings} busy={busy} run={run} /></div>}
+      {tab === "sms" && <div className="cs-narrow"><SmsCard r={r} busy={busy} run={run} shared={smsShared} stdPrice={settings.sms_price} keys={smsKeys} /></div>}
+      {tab === "trucks" && <Trucks companyId={r.id} />}
+      {tab === "staff" && <div className="cs-narrow">
       <div className="card"><h3>Staff · {r.people.length}</h3>
         {r.people.map((p) => (
           <div className="lrow" key={p.id} style={{ flexWrap: "wrap" }}>
@@ -695,18 +715,12 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
         {!r.people.length && <p className="sub">No staff.</p>}
         <p className="note">Use this when a company&apos;s Admin is locked out. Tell them the temporary password by phone; they can change it after signing in.</p>
       </div>
-
-      <div className="card"><h3>Private notes</h3>
-        <p className="sub" style={{ marginTop: 0 }}>Only Serengeti Labs sees these: contract terms, contact person, payment arrangements.</p>
-        <textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />
-        <div className="actions"><button className="btn sm primary" disabled={busy || notes === (r.acc.notes || "")} onClick={() => run(() => setCompanyNotes(r.id, notes))}>Save notes</button></div>
-      </div>
-
+      </div>}
+      {tab === "history" && <div className="cs-narrow">
       <div className="card"><h3>History</h3>
         <AuditList items={audit} companies={[r]} />
       </div>
-        </div>
-      </div>
+      </div>}
     </>
   );
 }
@@ -1003,6 +1017,88 @@ function ClientKey({ r, busy, run, keys, sender }: { r: Row; busy: boolean; run:
   );
 }
 
+/** SMS: your NextSMS account, the price clients pay, and every client's SMS balance in one place. */
+function SmsPage({ data, rows, busy, run, open }: { data: OwnerData; rows: Row[]; busy: boolean; run: Run; open: (id: string) => void }) {
+  const [q, setQ] = useState("");
+  const sms = data.sms;
+  const month = monthKey(0);
+  const tops = sms?.topups || [];
+  const soldMonth = tops.filter((t) => t.paid_on.startsWith(month) && t.sms > 0);
+  const soldTzs = soldMonth.reduce((a, t) => a + Number(t.amount || 0), 0);
+  const soldSms = soldMonth.reduce((a, t) => a + Number(t.sms || 0), 0);
+  const held = rows.reduce((a, r) => a + Number(r.acc.sms_balance || 0), 0);
+  const sentAll = Object.values(sms?.sentMonth || {}).reduce((a, n) => a + n, 0);
+  const std = data.settings.sms_price;
+  const live = rows.filter((r) => r.acc.status !== "suspended");
+  const ql = q.trim().toLowerCase();
+  const list = live.filter((r) => !ql || (r.name + " " + (r.account_no || "")).toLowerCase().includes(ql))
+    .sort((x, y) => Number(x.acc.sms_balance || 0) - Number(y.acc.sms_balance || 0));
+  const low = live.filter((r) => Number(r.acc.sms_balance || 0) < LOW_SMS).length;
+  const nameOf = (id: string) => rows.find((r) => r.id === id)?.name || "Deleted company";
+  return (
+    <>
+      <div className="oc-head"><div><h1>SMS</h1><div className="sub">Your NextSMS account, the price clients pay you, and every client&apos;s SMS balance. Recharge a client from their row.</div></div></div>
+      <div className="oc-kpis">
+        <div className="oc-card oc-hero">
+          <div className="lbl">Sold this month</div>
+          <div className="big">{tzs(soldTzs)}<small>TZS</small></div>
+          <div className="sub">{soldSms.toLocaleString("en-US")} SMS in {soldMonth.length} bundle{soldMonth.length === 1 ? "" : "s"}{std ? ` · standard price TZS ${tzs(std)} per SMS` : ""}</div>
+        </div>
+        <div className="oc-card"><div className="lbl">Sent this month</div><div className="big">{sentAll.toLocaleString("en-US")}<small>SMS</small></div><div className="sub">by all clients, counted in 160-character parts</div></div>
+        <div className={`oc-card${low ? " warn" : ""}`}><div className="lbl">Held by clients</div><div className="big">{held.toLocaleString("en-US")}<small>SMS</small></div><div className="sub">{low ? `${low} client${low === 1 ? "" : "s"} below ${LOW_SMS} SMS` : "Every client has SMS left"}</div></div>
+        <div className={`oc-card${sms?.configured && (sms.balance ?? 0) < held ? " warn" : ""}`}><div className="lbl">Your NextSMS balance</div><div className="big">{sms?.configured && sms.balance != null ? sms.balance.toLocaleString("en-US") : "—"}<small>SMS</small></div><div className="sub">{!sms?.configured ? "Not connected" : sms.error ? sms.error : (sms.balance ?? 0) < held ? "Less than clients hold: top up NextSMS" : "Main login · clients with their own key have their own balance"}</div></div>
+      </div>
+
+      <div className="oc-card" style={{ marginTop: 14, padding: 0 }}>
+        <div className="oc-hd" style={{ padding: "16px 18px 0" }}><h2>Client SMS balances</h2><input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a client" aria-label="Find a client" className="oc-find" /></div>
+        <div className="ledger" style={{ border: 0, marginTop: 8 }}><table className="oc-smstable">
+          <thead><tr><th>Client</th><th>Sender name</th><th>Sends with</th><th className="r">Price / SMS</th><th className="r">Used this month</th><th className="r">SMS left</th><th></th></tr></thead>
+          <tbody>{list.map((r) => {
+            const c = r as unknown as { sms_sender?: string | null; sms_sender_request?: string | null };
+            const left = Number(r.acc.sms_balance || 0), used = sms?.sentMonth?.[r.id] || 0;
+            const own = r.acc.sms_price != null;
+            const key = sms?.keys?.includes(r.id);
+            return (
+              <tr key={r.id} className="row" onClick={() => open(r.id)}>
+                <td><div style={{ display: "flex", alignItems: "center", gap: 10 }}><span className="oc-av" style={{ background: avatarColor(r.name) }}>{initials(r.name)}</span><div><b>{r.name}</b><div className="sub">{r.account_no}</div></div></div></td>
+                <td>{c.sms_sender ? <b className="mono-ish">{c.sms_sender}</b> : <span className="sub">{sms?.sender || "SHEHENA"} (shared)</span>}{c.sms_sender_request && c.sms_sender_request !== c.sms_sender && <div><span className="pill acc-trial">wants {c.sms_sender_request}</span></div>}</td>
+                <td>{key ? <span className="pill acc-active">Own API key</span> : <span className="sub">Your main login</span>}</td>
+                <td className="r num">{tzs(Number(r.acc.sms_price ?? std ?? 0))}{own && <div className="sub">special</div>}</td>
+                <td className="r num">{used.toLocaleString("en-US")}</td>
+                <td className="r"><span className={`oc-smsleft${left < LOW_SMS ? " low" : ""}`}>{left.toLocaleString("en-US")}</span>{used > 0 && left > 0 && <div className="sub">{(() => { const d = Math.max(1, Math.round((left / used) * 30)); return d > 365 ? "lasts a year+" : `~${d} days`; })()}</div>}</td>
+                <td className="r"><button className="btn sm primary" onClick={(e) => { e.stopPropagation(); open(r.id); }}>Recharge</button></td>
+              </tr>);
+          })}</tbody>
+        </table></div>
+        {!list.length && <div className="empty"><p>No clients match.</p></div>}
+      </div>
+
+      <div className="sheet-cols" style={{ marginTop: 14 }}>
+        <div className={`oc-card${sms && sms.configured && (sms.balance ?? 0) < 1000 ? " warn" : ""}`}>
+          <div className="oc-hd"><h2>NextSMS account</h2>{sms?.configured && !sms.error && sms.balance != null && <span className="pill acc-active">Connected</span>}</div>
+          {sms?.configured
+            ? <><div className="big" style={{ fontFamily: "Space Grotesk", fontWeight: 700, fontSize: 26, margin: "6px 0 2px" }}>{sms.balance != null ? sms.balance.toLocaleString("en-US") : "—"} <small className="sub" style={{ fontSize: 13 }}>SMS left</small></div>
+                {sms.error && <div className="err" style={{ margin: "4px 0" }}>{sms.error}</div>}
+                <div className="sub">Shared sender name {sms.sender || "SHEHENA"}{sms.test ? " · TEST MODE: nothing is delivered" : ""}</div></>
+            : <div className="sub">Not connected yet. Enter your NextSMS login below.</div>}
+          <ConnectSms busy={busy} run={run} sms={sms} />
+          {sms?.configured && <TestSms busy={busy} run={run} sender={sms?.sender} />}
+        </div>
+        <div className="oc-smsside">
+          <SmsPricePanel settings={data.settings} busy={busy} run={run} />
+          <div className="oc-card" style={{ marginTop: 14 }}>
+            <div className="oc-hd"><h2>Recent bundles</h2><span className="sub">{tops.length ? "Newest first" : ""}</span></div>
+            {tops.length ? <ul className="oc-bundles">{tops.slice(0, 8).map((t, i) => (
+              <li key={i}><div><b>{nameOf(t.company_id)}</b><div className="sub">{dayLabel(t.paid_on)}{t.method ? ` · ${t.method}` : ""}{t.reference ? ` · ${t.reference}` : ""}</div></div>
+                <div className="r"><b className={t.sms < 0 ? "neg" : ""}>{t.sms > 0 ? "+" : ""}{t.sms.toLocaleString("en-US")} SMS</b><div className="sub">TZS {tzs(Number(t.amount || 0))}</div></div></li>))}</ul>
+              : <p className="sub">No bundles sold yet. Press <b>Recharge</b> on a client to add their first bundle.</p>}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 function Pricing({ settings, rows, busy, run }: { settings: OwnerData["settings"]; rows: Row[]; busy: boolean; run: Run }) {
   const [p, setP] = useState({ truck_price: String(settings.truck_price), min_fee: String(settings.min_fee) });
   const [s, setS] = useState({ trial_days: String(settings.trial_days), grace_days: String(settings.grace_days), auto_suspend: settings.auto_suspend, billing_instructions: settings.billing_instructions });
@@ -1037,7 +1133,6 @@ function Pricing({ settings, rows, busy, run }: { settings: OwnerData["settings"
         <div className="actions"><button className="btn sm primary" type="submit" disabled={busy}>Save billing rules</button></div>
         <p className="note">Clients see a reminder 5 days before the due date, then an overdue warning with the suspension date.</p>
       </form>
-      <SmsPricePanel settings={settings} busy={busy} run={run} />
     </div>
   );
 }
