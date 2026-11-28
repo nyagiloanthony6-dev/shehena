@@ -687,7 +687,8 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
           <dt>Billed</dt><dd className="num">TZS {tzs(r.st.billed_month)}</dd>
           <dt>Collected</dt><dd className="num">TZS {tzs(r.st.paid_month)}</dd>
           <dt>Trips</dt><dd className="num">{r.st.trips_month}</dd>
-          <dt>Trucks</dt><dd className="num">{r.st.vehicles}</dd>
+          <dt>Trucks used</dt><dd className="num">{r.bill.trucks} <span className="sub">made a trip in the last {ACTIVE_DAYS} days, incl. hired</span></dd>
+          <dt>Trucks saved</dt><dd className="num">{r.st.vehicles} <span className="sub">in their Vehicles list</span></dd>
           <dt>Last activity</dt><dd>{ago(r.st.last_activity)}</dd>
           <dt>Joined</dt><dd>{fmtDate(r.created_at)}</dd>
         </dl>
