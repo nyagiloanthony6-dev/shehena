@@ -554,8 +554,8 @@ export async function ownerTestSms(phone: string, sender?: string, company_id?: 
     const from = sender?.trim() ? cleanSender(sender) : "";
     if (sender?.trim() && !from) return { error: "Sender names are 3 to 15 letters or numbers." };
     const r = await sendTestSms(p, `Shehena test SMS ${new Date().toLocaleTimeString("en-GB", { timeZone: "Africa/Dar_es_Salaam", hour: "2-digit", minute: "2-digit" })}: the SMS connection works.`, from || undefined, company_id || null);
-    if (!r.ok) return { error: `Not sent: ${r.error}` };
-    return { ok: `Test SMS sent to ${phone}${process.env.NEXTSMS_TEST === "1" ? " (TEST MODE: NextSMS accepts it but doesn't deliver it)" : ""}. It should arrive within a minute.` };
+    if (!r.ok) return { error: `Not sent${from ? ` as "${from}"` : ""}: ${r.error}` };
+    return { ok: `Test SMS sent to ${phone}${from ? ` as "${from}"` : ""}${process.env.NEXTSMS_TEST === "1" ? " (TEST MODE: NextSMS accepts it but doesn't deliver it)" : ""}. It should arrive within a minute.` };
   } catch (e) { return fail(e); }
 }
 

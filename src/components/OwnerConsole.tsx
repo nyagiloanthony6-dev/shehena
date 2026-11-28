@@ -951,10 +951,10 @@ function SmsCard({ r, busy, run, shared, stdPrice, keys }: { r: Row; busy: boole
           <div className="lbl" style={{ marginTop: 6 }}>Sender name</div>
           <p className="sub" style={{ margin: "2px 0 8px" }}>Now: <b>{co.sms_sender || `${shared || "shared"} (shared)`}</b>{co.sms_sender_request && co.sms_sender_request !== co.sms_sender ? <> · client requested <b>{co.sms_sender_request}</b>{co.sms_sender_requested_at ? ` on ${dayLabel(co.sms_sender_requested_at.slice(0, 10))}` : ""}</> : null}</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input value={snd} onChange={(e) => setSnd(e.target.value.toUpperCase().slice(0, 15))} placeholder="e.g. G2K TRANS" maxLength={15} style={{ width: 190 }} aria-label="Approved sender name" />
+            <input value={snd} onChange={(e) => setSnd(e.target.value.slice(0, 15))} placeholder="e.g. G2K TRANS" maxLength={15} style={{ width: 190 }} aria-label="Approved sender name" />
             <button className="btn sm primary" disabled={busy || snd === (co.sms_sender || "")} onClick={() => run(() => setSmsSender(r.id, snd))}>{!snd ? "Use shared name" : co.sms_sender_request && snd === co.sms_sender_request ? "Approve requested name" : "Set sender name"}</button>
           </div>
-          <p className="note">You can set a name for any client, with or without a request. Type it exactly as registered in NextSMS (same spelling and spaces), and set it here only once NextSMS confirms it, or SMS from this client will be rejected.</p>
+          <p className="note">You can set a name for any client, with or without a request. Type it exactly as registered in NextSMS (same spelling, spaces and capital letters), and set it here only once NextSMS confirms it, or SMS from this client will be rejected.</p>
         </div>
       )}
       <ClientKey r={r} busy={busy} run={run} keys={keys} sender={co.sms_sender || shared} />
@@ -969,6 +969,7 @@ function ClientKey({ r, busy, run, keys, sender }: { r: Row; busy: boolean; run:
   const [key, setKey] = useState("");
   const [show, setShow] = useState(false);
   const [phone, setPhone] = useState("");
+  const [from, setFrom] = useState(sender || "");
   if (keys === undefined) return null;
   if (keys === null) return <div className="snd-owner"><div className="lbl" style={{ marginTop: 6 }}>NextSMS API key</div><p className="note">Run migration 0032_sms_client_logins.sql in Supabase to give this client its own API key.</p></div>;
   return (
@@ -992,9 +993,11 @@ function ClientKey({ r, busy, run, keys, sender }: { r: Row; busy: boolean; run:
       {has && (
         <div className="testsms" style={{ marginTop: 8 }}>
           <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Your phone, e.g. 0713 123 105" aria-label="Phone for client test SMS" />
-          <button className="btn sm" disabled={busy || phone.replace(/\D/g, "").length < 9} onClick={() => run(() => ownerTestSms(phone, sender || "", r.id))}>Send test as {sender || "SHEHENA"}</button>
+          <input value={from} onChange={(e) => setFrom(e.target.value.slice(0, 15))} placeholder="Sender name" aria-label="Sender name for client test SMS" style={{ width: 150 }} />
+          <button className="btn sm" disabled={busy || phone.replace(/\D/g, "").length < 9 || !from.trim()} onClick={() => run(() => ownerTestSms(phone, from, r.id))}>Send test</button>
         </div>
       )}
+      {has && <p className="note">“Sender ID not registered” means this key doesn&apos;t have that exact name. Try the spelling shown in NextSMS for this key (capital letters and spaces count), then set the one that works as the sender name above.</p>}
       <p className="note">In NextSMS, open this client&apos;s API key, copy it and paste it here. Shehena checks it with NextSMS before saving; only the server can read it.</p>
     </div>
   );
@@ -1083,7 +1086,7 @@ function TestSms({ busy, run, sender }: { busy: boolean; run: Run; sender?: stri
   return (
     <div className="testsms">
       <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Your phone, e.g. 0713 123 105" aria-label="Phone for test SMS" />
-      <input value={from} onChange={(e) => setFrom(e.target.value.toUpperCase().slice(0, 15))} placeholder={`Sender (${sender || "SHEHENA"})`} aria-label="Sender name for test" style={{ width: 170 }} />
+      <input value={from} onChange={(e) => setFrom(e.target.value.slice(0, 15))} placeholder={`Sender (${sender || "SHEHENA"})`} aria-label="Sender name for test" style={{ width: 170 }} />
       <button className="btn sm" disabled={busy || phone.replace(/\D/g, "").length < 9} onClick={() => run(() => ownerTestSms(phone, from))}>Send test SMS</button>
     </div>
   );

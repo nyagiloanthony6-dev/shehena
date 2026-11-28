@@ -611,9 +611,10 @@ export function smsParts(text: string) {
 }
 
 /** An SMS sender name: 3-15 letters, numbers, spaces, dots or dashes, as registered with the SMS provider. Returns the cleaned name or "". */
+/** A sender name, kept exactly as typed (NextSMS: capital letters matter). */
 export function cleanSender(v: string) {
-  const s = (v || "").toUpperCase().replace(/[^A-Z0-9 .\-&]/g, "").replace(/\s+/g, " ").trim();
-  return s.length >= 3 && s.length <= 15 && /[A-Z]/.test(s) ? s : "";
+  const s = (v || "").replace(/[^A-Za-z0-9 .\-&_]/g, "").replace(/\s+/g, " ").trim();
+  return s.length >= 3 && s.length <= 15 && /[A-Za-z]/.test(s) ? s : "";
 }
 
 /** Blanks clients can use in their SMS wording. */
