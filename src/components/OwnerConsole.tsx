@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -21,7 +21,7 @@ type Company = { id: string; name: string; branch: string; phone: string; create
 type Account = { company_id: string; status: Status; notes: string; status_changed_at: string; trial_ends: string | null; paid_until: string | null; custom_fee: number | null; auto_status: boolean; agent_id: number | string | null; agent_since: string | null; price_model?: PriceModel | null; price_rate?: number | null; price_min?: number | null; sms_balance?: number | null; sms_price?: number | null };
 type Stat = { company_id: string; staff: number; active_staff: number; vehicles: number; trips_month: number; ship_month: number; billed_month: number; paid_month: number; ship_total: number; last_activity: string | null };
 type Staff = { id: string; company_id: string; full_name: string; email: string; role: Role; active: boolean; created_at: string };
-type Lead = { id: number; created_at: string; name: string; company: string; phone: string; email: string; region: string; trucks: string; message: string; source: string; status: string };
+type Lead = { id: number; created_at: string; name: string; company: string; phone: string; email: string; region: string; trucks: string; message: string; source: string; status: string; notes?: string };
 type Audit = { id: number; at: string; owner_email: string; company_id: string | null; action: string; detail: Record<string, unknown> };
 export type Campaign = { id: string; created_at: string; created_by: string; audience: string; body: string; sender: string; scheduled_for: string | null; status: "scheduled" | "sending" | "done" | "cancelled"; recipients: number; sent: number; failed: number; parts: number; finished_at: string | null };
 export interface OwnerData {
@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<Status, string> = { trial: "Trial", active: "Active",
 const ACTIONS: Record<string, string> = {
   "company.create": "Created company", "company.status": "Changed status", "company.notes": "Updated notes", "company.delete": "Deleted a company",
   "staff.password_reset": "Reset a password", "signup.open": "Opened self sign-up", "signup.close": "Closed self sign-up",
-  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a demo request",
+  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a prospect", "lead.add": "Added a prospect", "lead.import": "Imported prospects", "lead.notes": "Updated prospect notes", campaign: "Sent marketing SMS", campaign_cancel: "Stopped marketing SMS", sms_optout: "Changed the SMS opt-out list",
   "billing.payment": "Recorded a payment", "billing.payment_removed": "Removed a payment", "billing.account": "Changed billing details",
   "billing.auto": "Switched to automatic status", "billing.bands": "Changed price bands", "billing.pricing": "Changed the price per truck", "billing.settings": "Changed billing settings",
   "agent.create": "Added a salesperson", "agent.update": "Updated a salesperson", "agent.assign": "Changed a client's salesperson",
@@ -220,7 +220,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
       .map((r): Attn => ({ tone: "info", icon: "SMS", title: `${r.name} wants SMS sender "${(r as unknown as { sms_sender_request: string }).sms_sender_request}"`, sub: "Register it with NextSMS, then approve it", act: "Open", go: () => setOpenId(r.id, "sms") })),
     ...rows.filter((r) => r.acc.status !== "suspended" && r.acc.sms_balance != null && Number(r.acc.sms_balance) < LOW_SMS && (data.sms?.sentMonth?.[r.id] || 0) > 0)
       .map((r): Attn => ({ tone: "warn", icon: "SMS", title: `${r.name} has ${Number(r.acc.sms_balance || 0)} SMS left`, sub: `${(data.sms?.sentMonth?.[r.id] || 0).toLocaleString("en-US")} SMS used this month · offer a bundle`, act: "Recharge", go: () => setOpenId(r.id, "sms") })),
-    ...(newLeads ? [{ tone: "good", icon: "+", title: `${newLeads} new demo request${newLeads === 1 ? "" : "s"}`, sub: data.leads.filter((l) => l.status === "new").slice(0, 3).map((l) => l.company || l.name).join(", "), act: "View", go: () => setPage("demos") } as Attn] : []),
+    ...(newLeads ? [{ tone: "good", icon: "+", title: `${newLeads} new prospect${newLeads === 1 ? "" : "s"}`, sub: data.leads.filter((l) => l.status === "new").slice(0, 3).map((l) => l.company || l.name).join(", "), act: "View", go: () => setPage("demos") } as Attn] : []),
   ];
   const top = [...rows].filter((r) => r.acc.status !== "suspended").sort((x, y) => y.st.ship_month - x.st.ship_month || y.st.billed_month - x.st.billed_month).slice(0, 5);
   const topMax = Math.max(1, ...top.map((r) => r.st.ship_month));
@@ -228,7 +228,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
   const billingDue = count("overdue") + rows.filter((r) => r.acc.status === "active" && r.bill.due && r.bill.due <= in5).length;
   const NAV: [Page, string, IconName, number?][] = [
     ["overview", "Overview", "home"], ["clients", "Clients", "clients", rows.length], ["billing", "Billing & payments", "money", billingDue || undefined], ["sms", "SMS", "sms", smsLow || undefined], ["messages", "Messages", "chat", (data.mk?.campaigns || []).filter((c) => c.status === "sending" || c.status === "scheduled").length || undefined],
-    ["sales", "Sales team", "people"], ["demos", "Demo requests", "chat", openLeads || undefined], ["settings", "Settings", "gear"], ["activity", "Activity log", "clock"],
+    ["sales", "Sales team", "people"], ["demos", "Prospects", "chat", openLeads || undefined], ["settings", "Settings", "gear"], ["activity", "Activity log", "clock"],
   ];
   const hour = Number(new Date().toLocaleString("en-GB", { hour: "numeric", hour12: false, timeZone: "Africa/Dar_es_Salaam" }));
   const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -402,7 +402,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
 
         {page === "sales" && <><div className="oc-head"><div><h1>Sales team</h1><div className="sub">Salespeople, the clients they brought, and what they earn.</div></div></div><SalesTeam data={data} rows={rows} busy={pending} run={run} open={(id) => setAgentId(id)} /></>}
 
-        {page === "demos" && <><div className="oc-head"><div><h1>Demo requests</h1><div className="sub">Companies that asked to see Shehena, and the sign-up links you share.</div></div></div><Leads leads={data.leads} agents={data.agents} siteUrl={data.siteUrl} busy={pending} run={run} /></>}
+        {page === "demos" && <><div className="oc-head"><div><h1>Prospects</h1><div className="sub">Transporters you or your sales team met, called or were referred to. Track each one from New to Won, and message them from the Messages page.</div></div></div><Leads leads={data.leads} agents={data.agents} siteUrl={data.siteUrl} busy={pending} run={run} /></>}
 
         {page === "settings" && <>
           <div className="oc-head"><div><h1>Settings</h1><div className="sub">Sign-up and messages for all clients. Prices and billing rules are under Billing &amp; payments.</div></div></div>
@@ -732,6 +732,59 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
 }
 
 const LEAD_LABEL: Record<string, string> = { new: "New", contacted: "Contacted", demo: "Demo done", won: "Won", lost: "Lost" };
+const LEAD_SOURCES: [string, string][] = [["visit", "Office visit"], ["call", "Phone call"], ["referral", "Referral"], ["whatsapp", "WhatsApp"], ["instagram", "Instagram / TikTok"], ["event", "Event / meeting"], ["other", "Other"]];
+/** Add one prospect after a visit or call, or paste a list. */
+function AddProspect({ agents, busy, run }: { agents: Agent[]; busy: boolean; run: Run }) {
+  const blank = { name: "", company: "", phone: "", region: "", trucks: "", notes: "", source: "visit" };
+  const [open, setOpen] = useState<"" | "one" | "list">("");
+  const [f, setF] = useState(blank);
+  const [list, setList] = useState("");
+  const [src, setSrc] = useState("visit");
+  const set = (k: keyof typeof blank) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const sources: [string, string][] = [...LEAD_SOURCES, ...agents.filter((a) => a.active).map((a): [string, string] => [a.ref_code, `Salesperson: ${a.name}`])];
+  return (
+    <div className="addp">
+      <div className="actions" style={{ margin: "4px 0 10px" }}>
+        <button className={`btn sm${open === "one" ? "" : " primary"}`} onClick={() => setOpen(open === "one" ? "" : "one")}>{open === "one" ? "Close" : "+ Add prospect"}</button>
+        <button className="btn sm" onClick={() => setOpen(open === "list" ? "" : "list")}>{open === "list" ? "Close" : "Import a list"}</button>
+      </div>
+      {open === "one" && (
+        <form className="addp-form" noValidate onSubmit={(e) => { e.preventDefault(); run(() => addLead(f), () => setF({ ...blank, source: f.source })); }}>
+          <label>Company<input value={f.company} onChange={set("company")} placeholder="e.g. Juma Cargo" autoFocus /></label>
+          <label>Contact person<input value={f.name} onChange={set("name")} placeholder="e.g. Juma Ali" /></label>
+          <label>Mobile number<input value={f.phone} onChange={set("phone")} inputMode="tel" placeholder="0713 123 105" /></label>
+          <label>Route / region<input value={f.region} onChange={set("region")} placeholder="e.g. Dar → Dodoma" /></label>
+          <label>Trucks<input value={f.trucks} onChange={set("trucks")} inputMode="numeric" placeholder="e.g. 5" /></label>
+          <label>How we met<select value={f.source} onChange={set("source")}>{sources.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label className="wide">Notes<textarea rows={2} value={f.notes} onChange={set("notes")} placeholder="What they need, when to follow up…" /></label>
+          <div className="actions wide"><button className="btn primary" type="submit" disabled={busy}>Save prospect</button></div>
+        </form>
+      )}
+      {open === "list" && (
+        <div className="addp-form">
+          <label className="wide">One per line: phone, name, company, region, trucks
+            <textarea rows={6} value={list} onChange={(e) => setList(e.target.value)} placeholder={"0713 123 105, Juma Ali, Juma Cargo, Dodoma, 5\n0754 998 877, Neema, Neema Trans, Mwanza"} /></label>
+          <label>How we met<select value={src} onChange={(e) => setSrc(e.target.value)}>{sources.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <div className="actions wide"><button className="btn primary" disabled={busy || !list.trim()} onClick={() => run(() => importLeads(list, src), () => setList(""))}>Add all</button><span className="sub">Numbers already in your prospects are skipped.</span></div>
+        </div>
+      )}
+    </div>
+  );
+}
+/** Notes on a prospect: shown, and editable. */
+function LeadNotes({ l, busy, run }: { l: Lead; busy: boolean; run: Run }) {
+  const [edit, setEdit] = useState(false);
+  const [v, setV] = useState(l.notes || "");
+  if (!edit) return <div className="sub" style={{ marginTop: 3 }}>{l.notes ? <>📝 {l.notes} </> : null}<button className="linkbtn" onClick={() => setEdit(true)}>{l.notes ? "Edit notes" : "+ Notes"}</button></div>;
+  return (
+    <div className="testsms" style={{ marginTop: 6 }}>
+      <input value={v} onChange={(e) => setV(e.target.value)} placeholder="What was discussed, next step…" autoFocus aria-label="Prospect notes" />
+      <button className="btn sm primary" disabled={busy} onClick={() => run(() => saveLeadNotes(l.id, v), () => setEdit(false))}>Save</button>
+      <button className="btn sm" onClick={() => { setV(l.notes || ""); setEdit(false); }}>Cancel</button>
+    </div>
+  );
+}
+
 function Leads({ leads, agents, siteUrl, busy, run }: {
   leads: Lead[]; agents: Agent[]; siteUrl: string; busy: boolean;
   run: (fn: () => Promise<{ ok?: string; error?: string }>, after?: () => void) => void;
@@ -751,18 +804,20 @@ function Leads({ leads, agents, siteUrl, busy, run }: {
     <div className="rgrid" style={{ gridTemplateColumns: "minmax(0,1.6fr) minmax(0,1fr)", marginTop: 22 }}>
       <div className="panel">
         <div className="ph" style={{ flexWrap: "wrap" }}>
-          <div><h2>Demo requests {newN > 0 && <span className="nbadge" style={{ marginLeft: 6 }}>{newN} new</span>}</h2><div className="sub">Earlier requests from the old marketing page (now removed).</div></div>
+          <div><h2>Prospects {newN > 0 && <span className="nbadge" style={{ marginLeft: 6 }}>{newN} new</span>}</h2><div className="sub">Newest first. Change the stage as you follow up.</div></div>
           <div className="chips">
             <button className="chip" aria-pressed={show === "open"} onClick={() => setShow("open")}>Open</button>
             <button className="chip" aria-pressed={show === "all"} onClick={() => setShow("all")}>All · {leads.length}</button>
           </div>
         </div>
+        <AddProspect agents={agents} busy={busy} run={run} />
         {list.map((l) => (
           <div className="nrow" key={l.id} style={{ alignItems: "start" }}>
             <div style={{ minWidth: 0 }}>
               <b>{l.name}</b>{l.company && <> · {l.company}</>}
               <div className="sub"><span className="mono">{l.phone}</span>{l.email && <> · {l.email}</>}{l.region && <> · {l.region}</>}{l.trucks && <> · {l.trucks} trucks</>}</div>
               {l.message && <div className="sub" style={{ marginTop: 3 }}>&ldquo;{l.message}&rdquo;</div>}
+              <LeadNotes l={l} busy={busy} run={run} />
               <div className="sub" style={{ marginTop: 3 }}>{fmtDate(l.created_at)} · from <b>{l.source || "direct"}</b>{(() => { const a = agents.find((x) => x.ref_code === (l.source || "").toLowerCase()); return a ? <> · salesperson <b>{a.name}</b></> : null; })()}</div>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "end" }}>
@@ -776,7 +831,7 @@ function Leads({ leads, agents, siteUrl, busy, run }: {
             </div>
           </div>
         ))}
-        {!list.length && <p className="quiet">{leads.length ? "No open requests." : "No requests."}</p>}
+        {!list.length && <p className="quiet">{leads.length ? "No open prospects." : "No prospects yet. Press “Add prospect” after a visit or call."}</p>}
       </div>
       <div className="panel">
         <h2>Sign-up links</h2>

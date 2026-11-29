@@ -817,3 +817,68 @@ export async function removeOptout(phone: string): Promise<Result> {
     return { ok: "Removed from the opt-out list." };
   } catch (e) { return fail(e); }
 }
+
+/* ---------------- Prospects (leads) entered by you or your sales team ---------------- */
+export type NewLead = { name: string; company: string; phone: string; region: string; trucks: string; notes: string; source: string; status?: string };
+const cleanLead = (l: NewLead) => ({
+  name: (l.name || "").trim().slice(0, 80), company: (l.company || "").trim().slice(0, 100), phone: (l.phone || "").replace(/[^\d+ ]/g, "").trim().slice(0, 20),
+  region: (l.region || "").trim().slice(0, 40), trucks: (l.trucks || "").trim().slice(0, 10), notes: (l.notes || "").trim().slice(0, 500),
+  source: (l.source || "visit").trim().toLowerCase().slice(0, 40), status: LEAD_STATUSES.includes(l.status || "") ? l.status! : "new",
+});
+/** Add one prospect (a transporter you visited, called or who was referred). */
+export async function addLead(l: NewLead): Promise<Result> {
+  try {
+    const by = await owner();
+    const x = cleanLead(l);
+    if (!x.name && !x.company) return { error: "Enter the person's name or the company." };
+    if (!/^255[67]\d{8}$/.test(intlPhone(x.phone))) return { error: "Enter a valid mobile number, e.g. 0713 123 105." };
+    const admin = supabaseAdmin();
+    const ph = intlPhone(x.phone);
+    x.phone = "0" + ph.slice(3);
+    const { data: have } = await admin.from("leads").select("id, name, company, phone");
+    const dup = (have || []).find((h) => intlPhone(h.phone) === ph);
+    if (dup) return { error: `This number is already a prospect: ${dup.company || dup.name}.` };
+    const { error } = await admin.from("leads").insert({ ...x, name: x.name || x.company, message: "" });
+    if (error) return { error: "Could not save the prospect." };
+    await audit(by, "lead.add", null, { company: x.company, source: x.source });
+    revalidatePath("/owner");
+    return { ok: `${x.company || x.name} added to your prospects.` };
+  } catch (e) { return fail(e); }
+}
+/** Add many prospects at once: one per line, "phone, name, company, region, trucks". */
+export async function importLeads(text: string, source: string): Promise<Result> {
+  try {
+    const by = await owner();
+    const admin = supabaseAdmin();
+    const { data: have } = await admin.from("leads").select("phone");
+    const seen = new Set((have || []).map((h) => intlPhone(h.phone)));
+    const rows: ReturnType<typeof cleanLead>[] = []; let bad = 0, dup = 0;
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      const m = line.match(/(\+?\d[\d\s-]{8,}\d)/);
+      const ph = m ? intlPhone(m[1]) : "";
+      if (!/^255[67]\d{8}$/.test(ph)) { bad++; continue; }
+      if (seen.has(ph)) { dup++; continue; }
+      seen.add(ph);
+      const [name = "", company = "", region = "", trucks = ""] = line.replace(m![1], "").split(/[,;\t]/).map((s) => s.trim()).filter(Boolean);
+      rows.push(cleanLead({ name: name || company || "Prospect", company, phone: "0" + ph.slice(3), region, trucks, notes: "", source }));
+    }
+    if (!rows.length) return { error: `Nothing to add${dup ? ` (${dup} already in your prospects)` : ""}${bad ? ` (${bad} without a valid number)` : ""}.` };
+    const { error } = await admin.from("leads").insert(rows.map((r) => ({ ...r, message: "" })));
+    if (error) return { error: "Could not save the list." };
+    await audit(by, "lead.import", null, { added: rows.length, source });
+    revalidatePath("/owner");
+    return { ok: `${rows.length} prospect${rows.length === 1 ? "" : "s"} added${dup ? ` · ${dup} already there` : ""}${bad ? ` · ${bad} skipped (no valid number)` : ""}.` };
+  } catch (e) { return fail(e); }
+}
+/** Notes on a prospect (what was discussed, next step). */
+export async function saveLeadNotes(id: number, notes: string): Promise<Result> {
+  try {
+    const by = await owner();
+    const { error } = await supabaseAdmin().from("leads").update({ notes: notes.trim().slice(0, 1000) }).eq("id", id);
+    if (error) return { error: "Could not save." };
+    await audit(by, "lead.notes", null, { lead: id });
+    revalidatePath("/owner");
+    return { ok: "Notes saved." };
+  } catch (e) { return fail(e); }
+}

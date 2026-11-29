@@ -1097,3 +1097,8 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 @media (max-width:900px){.mk-grid{grid-template-columns:1fr}.mk-aud{grid-template-columns:1fr}.mk-sum{grid-template-columns:1fr 1fr}}
 .oc-main .mk-when label{display:inline-flex;width:auto;margin:0;flex-direction:row;font-weight:500}
 .oc-main .mk-when label input[type=radio]{width:auto;height:auto;margin:0}
+.addp-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px;background:#F7F9FC;border:1px solid #E4E8F1;border-radius:12px;padding:12px;margin-bottom:12px}
+.addp-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+.addp-form input,.addp-form select,.addp-form textarea{font:inherit;font-size:14px;font-weight:400;color:var(--fg);padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.addp-form .wide{grid-column:1/-1}.addp-form .actions{margin:0;align-items:center}
+@media (max-width:900px){.addp-form{grid-template-columns:1fr}}
