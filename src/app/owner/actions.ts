@@ -667,3 +667,153 @@ export async function ownerTestWhatsApp(phone: string, key: string, company_id?:
     return { ok: `Test WhatsApp sent to ${phone}. Check the phone.` };
   } catch (e) { return fail(e); }
 }
+
+/* ---------------- Messages: marketing SMS to clients and prospects ---------------- */
+export type Audience = { kind: "clients" | "prospects" | "paste"; statuses: string[]; paste?: string };
+type Person = { phone: string; name: string; company: string };
+
+/** Who gets a message, worked out on the server (opt-outs and duplicates removed). */
+async function audiencePeople(a: Audience): Promise<{ people: Person[]; optedOut: number; invalid: number }> {
+  const admin = supabaseAdmin();
+  const raw: Person[] = [];
+  if (a.kind === "clients") {
+    const [{ data: cos }, { data: accs }, { data: staff }] = await Promise.all([
+      admin.from("companies").select("id, name, phone"),
+      admin.from("company_accounts").select("company_id, status"),
+      admin.from("profiles").select("company_id, full_name, role, active").eq("role", "admin"),
+    ]);
+    const st = Object.fromEntries((accs || []).map((x) => [x.company_id, x.status]));
+    for (const c of cos || []) {
+      if (a.statuses.length && !a.statuses.includes(st[c.id] || "")) continue;
+      const boss = (staff || []).find((p) => p.company_id === c.id && p.active);
+      raw.push({ phone: c.phone || "", name: boss?.full_name || "", company: c.name || "" });
+    }
+  } else if (a.kind === "prospects") {
+    const { data: leads } = await admin.from("leads").select("name, company, phone, status");
+    for (const l of leads || []) if (!a.statuses.length || a.statuses.includes(l.status)) raw.push({ phone: l.phone || "", name: l.name || "", company: l.company || "" });
+  } else {
+    for (const line of (a.paste || "").split(/\r?\n/)) {
+      const t = line.trim(); if (!t) continue;
+      const m = t.match(/(\+?\d[\d\s-]{8,}\d)/);
+      if (!m) { raw.push({ phone: "", name: t, company: "" }); continue; }
+      const rest = t.replace(m[1], "").replace(/^[\s,;:-]+|[\s,;:-]+$/g, "");
+      const [name = "", company = ""] = rest.split(/\s*[,;]\s*/);
+      raw.push({ phone: m[1], name, company });
+    }
+  }
+  const { data: out } = await admin.from("sms_optout").select("phone");
+  const blocked = new Set((out || []).map((x) => x.phone));
+  const seen = new Set<string>(); const people: Person[] = []; let optedOut = 0, invalid = 0;
+  for (const p of raw) {
+    const ph = intlPhone(p.phone);
+    if (!/^255[67]\d{8}$/.test(ph)) { invalid++; continue; }
+    if (blocked.has(ph)) { optedOut++; continue; }
+    if (seen.has(ph)) continue;
+    seen.add(ph); people.push({ ...p, phone: ph });
+  }
+  return { people, optedOut, invalid };
+}
+
+/** How many people a message would reach, and its cost in SMS. */
+export async function previewCampaign(a: Audience, body: string): Promise<Result & { count?: number; optedOut?: number; invalid?: number; sms?: number; sample?: string }> {
+  try {
+    await owner();
+    const { people, optedOut, invalid } = await audiencePeople(a);
+    const { fillCampaign } = await import("@/lib/campaigns");
+    const { smsParts } = await import("@/lib/domain");
+    const sms = people.reduce((n, p) => n + smsParts(fillCampaign(body, p)), 0);
+    return { ok: "", count: people.length, optedOut, invalid, sms, sample: people[0] ? fillCampaign(body, people[0]) : "" };
+  } catch (e) { return fail(e); }
+}
+
+/** Create a send: now (08:00–19:00) or at a set time. The browser then sends it in batches. */
+export async function createCampaign(a: Audience, body: string, label: string, at?: string): Promise<Result & { id?: string; count?: number }> {
+  try {
+    const by = await owner();
+    const text = body.trim();
+    if (text.length < 10) return { error: "Write the message first." };
+    if (text.length > 612) return { error: "Keep it under 4 SMS (612 characters)." };
+    const { fillCampaign, inSendingHours, QUIET, tzHour } = await import("@/lib/campaigns");
+    let when: string | null = null;
+    if (at) {
+      const d = new Date(at);
+      if (Number.isNaN(d.getTime()) || d.getTime() < Date.now() - 60_000) return { error: "Pick a time in the future." };
+      if (tzHour(d) < QUIET.from || tzHour(d) >= QUIET.to) return { error: `Pick a time between ${QUIET.from}:00 and ${QUIET.to}:00.` };
+      when = d.toISOString();
+    } else if (!inSendingHours()) return { error: `Marketing SMS go out between ${QUIET.from}:00 and ${QUIET.to}:00 only. Schedule it for tomorrow morning instead.` };
+    const { people } = await audiencePeople(a);
+    if (!people.length) return { error: "Nobody to send to: no valid phone numbers in this group." };
+    if (people.length > 5000) return { error: "That's over 5,000 people. Split it into smaller groups." };
+    const admin = supabaseAdmin();
+    const { data: c, error } = await admin.from("campaigns").insert({ created_by: by, audience: label.slice(0, 200), body: text, sender: process.env.NEXTSMS_SENDER_ID || "SHEHENA", scheduled_for: when, status: when ? "scheduled" : "sending", recipients: people.length }).select("id").single();
+    if (error || !c) return { error: /campaigns/.test(error?.message || "") ? "Run migration 0035_campaigns.sql in Supabase first." : "Could not save the message." };
+    for (let i = 0; i < people.length; i += 500) {
+      const { error: e2 } = await admin.from("campaign_messages").insert(people.slice(i, i + 500).map((p) => ({ campaign_id: c.id, phone: p.phone, name: p.name, body: fillCampaign(text, p) })));
+      if (e2) { await admin.from("campaigns").delete().eq("id", c.id); return { error: "Could not save the list of people." }; }
+    }
+    await audit(by, "campaign", null, { id: c.id, audience: label, people: people.length, at: when });
+    revalidatePath("/owner");
+    const who = `${people.length} ${people.length === 1 ? "person" : "people"}`;
+    return { ok: when ? `Scheduled for ${who}.` : `Sending to ${who}…`, id: c.id, count: people.length };
+  } catch (e) { return fail(e); }
+}
+
+/** Send the next batch of a campaign (called by the Messages page until it is done). */
+export async function sendCampaignBatch(id: string): Promise<Result & { done?: boolean; sent?: number; failed?: number; left?: number }> {
+  try {
+    await owner();
+    const { runCampaign } = await import("@/lib/campaigns");
+    const r = await runCampaign(id, 20_000);
+    if ("error" in r && r.error) return { error: r.error as string };
+    if (r.done) revalidatePath("/owner");
+    return { ok: r.done ? `Done: ${r.sent} sent${r.failed ? `, ${r.failed} failed` : ""}.` : "", ...r };
+  } catch (e) { return fail(e); }
+}
+
+export async function cancelCampaign(id: string): Promise<Result> {
+  try {
+    const by = await owner();
+    const admin = supabaseAdmin();
+    await admin.from("campaign_messages").update({ status: "skipped", error: "cancelled" }).eq("campaign_id", id).eq("status", "pending");
+    await admin.from("campaigns").update({ status: "cancelled", finished_at: new Date().toISOString() }).eq("id", id).in("status", ["scheduled", "sending"]);
+    await audit(by, "campaign_cancel", null, { id });
+    revalidatePath("/owner");
+    return { ok: "Stopped. Messages already sent can't be called back." };
+  } catch (e) { return fail(e); }
+}
+
+/** One test SMS to your own phone, with your name filled in. */
+export async function testCampaign(phone: string, body: string): Promise<Result> {
+  try {
+    await owner();
+    const p = intlPhone(phone);
+    if (!/^255[67]\d{8}$/.test(p)) return { error: "Enter a Tanzanian mobile number." };
+    const { fillCampaign } = await import("@/lib/campaigns");
+    const { platformSms } = await import("@/lib/sms-server");
+    const r = await platformSms(p, fillCampaign(body, { name: "Tonny", company: "Serengeti Labs" }), `mk-test-${Date.now()}`);
+    return r.ok ? { ok: `Test sent to ${phone} (${r.parts} SMS).` } : { error: `Not sent: ${r.error}` };
+  } catch (e) { return fail(e); }
+}
+
+/** Numbers that asked to stop (one per line). */
+export async function addOptouts(text: string, note = ""): Promise<Result> {
+  try {
+    const by = await owner();
+    const phones = [...new Set(text.split(/[\s,;]+/).map(intlPhone).filter((p) => /^255[67]\d{8}$/.test(p)))];
+    if (!phones.length) return { error: "No valid numbers." };
+    const { error } = await supabaseAdmin().from("sms_optout").upsert(phones.map((phone) => ({ phone, note: note.slice(0, 100) })));
+    if (error) return { error: /sms_optout/.test(error.message) ? "Run migration 0035_campaigns.sql in Supabase first." : "Could not save." };
+    await audit(by, "sms_optout", null, { added: phones.length });
+    revalidatePath("/owner");
+    return { ok: `${phones.length} number${phones.length === 1 ? "" : "s"} will never get marketing SMS.` };
+  } catch (e) { return fail(e); }
+}
+export async function removeOptout(phone: string): Promise<Result> {
+  try {
+    const by = await owner();
+    await supabaseAdmin().from("sms_optout").delete().eq("phone", phone);
+    await audit(by, "sms_optout", null, { removed: phone });
+    revalidatePath("/owner");
+    return { ok: "Removed from the opt-out list." };
+  } catch (e) { return fail(e); }
+}

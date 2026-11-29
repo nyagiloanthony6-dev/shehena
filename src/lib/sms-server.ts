@@ -262,3 +262,11 @@ export async function clientBalance(companyId: string) {
   const c = await clientCreds(companyId);
   return c ? providerBalance(c.header) : null;
 }
+
+/** Serengeti Labs' own SMS (marketing, notices to clients): main NextSMS login, shared sender name. */
+export async function platformSms(phone: string, text: string, reference: string): Promise<Sent & { parts: number }> {
+  const login = await creds();
+  if (!login) return { ok: false, id: "", error: "NextSMS is not connected (SMS page).", parts: 0 };
+  const r = await nextSms(env("NEXTSMS_SENDER_ID") || "SHEHENA", phone, text, reference, login);
+  return { ...r, parts: smsParts(text) };
+}

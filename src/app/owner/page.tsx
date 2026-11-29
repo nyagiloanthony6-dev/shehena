@@ -54,12 +54,18 @@ export default async function OwnerPage() {
     admin.from("sms_topups").select("company_id, sms, amount, paid_on, method, reference").order("created_at", { ascending: false }).limit(300).then((r) => r.data || [], () => []),
     allRows((a, b) => admin.from("sms_log").select("company_id, parts").eq("status", "sent").gte("created_at", mStart.toISOString()).order("id").range(a, b)).then((r) => r.data || [], () => []),
   ]);
+  const [mkC, mkO] = await Promise.all([
+    admin.from("campaigns").select("*").order("created_at", { ascending: false }).limit(40),
+    admin.from("sms_optout").select("*").order("created_at", { ascending: false }).limit(500),
+  ]);
+  const mk = mkC.error ? null : { campaigns: mkC.data || [], optout: mkO.data || [] };
   const sentMonth: Record<string, number> = {};
   for (const x of smsSent as { company_id: string; parts: number }[]) sentMonth[x.company_id] = (sentMonth[x.company_id] || 0) + Number(x.parts || 1);
   const smsKeys = await admin.from("sms_client_logins").select("company_id").then((r) => (r.error ? null : (r.data || []).map((x) => x.company_id as string)), () => null);
   const n = <T extends Record<string, unknown>>(rows: T[] | null, keys: string[]) => (rows || []).map((r) => ({ ...r, ...Object.fromEntries(keys.map((k) => [k, Number(r[k])])) }));
   const data: OwnerData = {
     me: user.email!,
+    mk: mk as OwnerData["mk"],
     hasCompany: !!own.data,
     companies: companies.data || [],
     accounts: (accounts.data || []).map((a) => ({ ...a, ...(a.sms_price != null ? { sms_price: Number(a.sms_price) } : {}) })),

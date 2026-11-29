@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -23,7 +23,10 @@ type Stat = { company_id: string; staff: number; active_staff: number; vehicles:
 type Staff = { id: string; company_id: string; full_name: string; email: string; role: Role; active: boolean; created_at: string };
 type Lead = { id: number; created_at: string; name: string; company: string; phone: string; email: string; region: string; trucks: string; message: string; source: string; status: string };
 type Audit = { id: number; at: string; owner_email: string; company_id: string | null; action: string; detail: Record<string, unknown> };
+export type Campaign = { id: string; created_at: string; created_by: string; audience: string; body: string; sender: string; scheduled_for: string | null; status: "scheduled" | "sending" | "done" | "cancelled"; recipients: number; sent: number; failed: number; parts: number; finished_at: string | null };
 export interface OwnerData {
+  /** Messages page (marketing SMS); null until migration 0035 runs. */
+  mk?: { campaigns: Campaign[]; optout: { phone: string; created_at: string; note: string }[] } | null;
   sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number>; wa?: { account: string; templates: Record<string, { name: string; text: string }> } | null };
   me: string; hasCompany: boolean; error: string;
   companies: Company[]; accounts: Account[]; stats: Stat[]; staff: Staff[]; audit: Audit[]; leads: Lead[]; siteUrl: string;
@@ -65,7 +68,7 @@ function dueText(r: Row) {
   return `due since ${dayLabel(r.bill.due)}`;
 }
 
-type Page = "overview" | "clients" | "billing" | "sms" | "sales" | "demos" | "settings" | "activity";
+type Page = "overview" | "clients" | "billing" | "sms" | "messages" | "sales" | "demos" | "settings" | "activity";
 type Attn = { tone: "bad" | "warn" | "info" | "good"; icon: string; title: string; sub: string; act: string; go: () => void };
 type IconName = "home" | "clients" | "money" | "sms" | "people" | "chat" | "gear" | "clock";
 
@@ -224,7 +227,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
   const smsLow = rows.filter((r) => r.acc.status !== "suspended" && r.acc.sms_balance != null && Number(r.acc.sms_balance) < LOW_SMS && (data.sms?.sentMonth?.[r.id] || 0) > 0).length;
   const billingDue = count("overdue") + rows.filter((r) => r.acc.status === "active" && r.bill.due && r.bill.due <= in5).length;
   const NAV: [Page, string, IconName, number?][] = [
-    ["overview", "Overview", "home"], ["clients", "Clients", "clients", rows.length], ["billing", "Billing & payments", "money", billingDue || undefined], ["sms", "SMS", "sms", smsLow || undefined],
+    ["overview", "Overview", "home"], ["clients", "Clients", "clients", rows.length], ["billing", "Billing & payments", "money", billingDue || undefined], ["sms", "SMS", "sms", smsLow || undefined], ["messages", "Messages", "chat", (data.mk?.campaigns || []).filter((c) => c.status === "sending" || c.status === "scheduled").length || undefined],
     ["sales", "Sales team", "people"], ["demos", "Demo requests", "chat", openLeads || undefined], ["settings", "Settings", "gear"], ["activity", "Activity log", "clock"],
   ];
   const hour = Number(new Date().toLocaleString("en-GB", { hour: "numeric", hour12: false, timeZone: "Africa/Dar_es_Salaam" }));
@@ -394,6 +397,8 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
         </>}
 
         {page === "sms" && <SmsPage data={data} rows={rows} busy={pending} run={run} open={(id) => setOpenId(id, "sms")} />}
+
+        {page === "messages" && <MessagesPage data={data} rows={rows} busy={pending} run={run} />}
 
         {page === "sales" && <><div className="oc-head"><div><h1>Sales team</h1><div className="sub">Salespeople, the clients they brought, and what they earn.</div></div></div><SalesTeam data={data} rows={rows} busy={pending} run={run} open={(id) => setAgentId(id)} /></>}
 
@@ -1158,6 +1163,179 @@ function WhatsAppSetup({ wa, busy, run }: { wa?: { account: string; templates: R
     </div>
   );
 }
+
+/* ---------------- Messages: marketing SMS to clients and prospects ---------------- */
+const MK_TEMPLATES: { group: string; label: string; text: string }[] = [
+  { group: "Prospects", label: "After a visit or demo", text: "Habari {name}, asante kwa muda wako leo. Shehena: risiti, upakiaji na SMS kwa wateja kwa jina la kampuni yako. Maswali? 0714611836. STOP kujiondoa" },
+  { group: "Prospects", label: "Customers keep calling", text: "{name}, wateja wanapiga simu kuuliza mizigo? Shehena inawatumia SMS: imepokelewa, imeondoka, imefika. Tukuonyeshe? 0714611836. STOP kujiondoa" },
+  { group: "Prospects", label: "Unpaid goods (reminders)", text: "{name}, mizigo inakaa ofisini bila kulipwa? Shehena inamkumbusha mteja kwa SMS kila siku 3 mpaka alipe. 0714611836. STOP kujiondoa" },
+  { group: "Prospects", label: "Owner sees everything", text: "{name}, ona mapato ya kila gari na kila ofisi kwenye simu yako, kila siku. Hiyo ni Shehena. Tukuonyeshe dakika 10? 0714611836. STOP kujiondoa" },
+  { group: "Prospects", label: "Others already use it", text: "{name}, wasafirishaji wa Kariakoo tayari wanatumia Shehena kutoa risiti na kuwajulisha wateja kwa SMS. Zamu yako? 0714611836. STOP kujiondoa" },
+  { group: "Prospects", label: "Follow-up (went quiet)", text: "Habari {name}, tuliahidi kurudi kwako kuhusu Shehena. Lini tukutembelee ofisini tukuonyeshe? Jibu SMS hii au piga 0714611836. STOP kujiondoa" },
+  { group: "Clients", label: "New feature", text: "Habari {name}, kipya kwenye Shehena: sasa unaweza kuwatumia wateja wa {company} ujumbe wa WhatsApp. Washa kwenye Settings > SMS. Msaada: 0714611836" },
+  { group: "Clients", label: "Payment reminders tip", text: "{name}, Shehena inaweza kuwakumbusha wateja wa {company} wasiolipa kila siku 3. Washa Settings > SMS > Reminder. Msaada: 0714611836" },
+  { group: "Clients", label: "Holiday greeting", text: "Habari {name}, Serengeti Labs tunakutakia wewe na timu ya {company} sikukuu njema na mafanikio mwaka ujao. Asante kwa kutumia Shehena!" },
+];
+const CL_STATUS: [string, string][] = [["active", "Active"], ["trial", "Trial"], ["overdue", "Overdue"], ["suspended", "Suspended"]];
+const PR_STATUS: [string, string][] = [["new", "New"], ["contacted", "Contacted"], ["demo", "Demo done"], ["lost", "Lost"], ["won", "Won"]];
+
+function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[]; busy: boolean; run: Run }) {
+  const mk = data.mk;
+  const [kind, setKind] = useState<"clients" | "prospects" | "paste">("prospects");
+  const [cl, setCl] = useState<string[]>(["active", "trial"]);
+  const [pr, setPr] = useState<string[]>(["new", "contacted", "demo"]);
+  const [paste, setPaste] = useState("");
+  const [body, setBody] = useState("");
+  const [when, setWhen] = useState<"now" | "later">("now");
+  const [at, setAt] = useState("");
+  const [phone, setPhone] = useState("");
+  const [check, setCheck] = useState<{ count: number; optedOut: number; invalid: number; sms: number; sample: string } | null>(null);
+  const [prog, setProg] = useState<{ id: string; sent: number; failed: number; total: number; done: boolean } | null>(null);
+  const [err, setErr] = useState("");
+  const [optText, setOptText] = useState("");
+  const [working, setWorking] = useState(false);
+  if (mk === undefined) return null;
+  const toggle = (L: string[], set: (x: string[]) => void, k: string) => { set(L.includes(k) ? L.filter((x) => x !== k) : [...L, k]); setCheck(null); };
+  const valid = (p?: string | null) => /^255[67]\d{8}$/.test(intlPhoneLocal(p || ""));
+  const clientCount = rows.filter((r) => (!cl.length || cl.includes(r.acc.status)) && valid(r.phone)).length;
+  const prospectCount = data.leads.filter((l) => (!pr.length || pr.includes(l.status)) && valid(l.phone)).length;
+  const pasteCount = paste.split(/\r?\n/).filter((l) => /\d{9,}/.test(l.replace(/\D/g, ""))).length;
+  const audience = { kind, statuses: kind === "clients" ? cl : kind === "prospects" ? pr : [], paste };
+  const label = kind === "clients" ? `Clients: ${cl.map((k) => CL_STATUS.find((x) => x[0] === k)?.[1]).join(", ") || "all"}` : kind === "prospects" ? `Prospects: ${pr.map((k) => PR_STATUS.find((x) => x[0] === k)?.[1]).join(", ") || "all"}` : `Pasted list (${pasteCount})`;
+  const parts = body.trim() ? Math.ceil(body.trim().length / 160) : 0;
+  const noStop = kind !== "clients" && body.trim() && !/stop/i.test(body);
+  const hourTz = (new Date().getUTCHours() + 3) % 24;
+  const quiet = hourTz < 8 || hourTz >= 19;
+  const tomorrow9 = () => { const d = new Date(Date.now() + 3 * 3600e3); if ((d.getUTCHours()) >= 9) d.setUTCDate(d.getUTCDate() + 1); return `${d.toISOString().slice(0, 10)}T09:00`; };
+
+  const doCheck = async () => {
+    setErr(""); setWorking(true);
+    const r = await previewCampaign(audience, body);
+    setWorking(false);
+    if (r.error) return setErr(r.error);
+    setCheck({ count: r.count || 0, optedOut: r.optedOut || 0, invalid: r.invalid || 0, sms: r.sms || 0, sample: r.sample || "" });
+  };
+  const doSend = async () => {
+    setErr(""); setWorking(true);
+    const atIso = when === "later" && at ? new Date(at + ":00+03:00").toISOString() : undefined;
+    const c = await createCampaign(audience, body, label, atIso);
+    if (c.error || !c.id) { setWorking(false); return setErr(c.error || "Not sent."); }
+    if (atIso) { setWorking(false); setCheck(null); run(async () => ({ ok: c.ok })); return; }
+    let p = { id: c.id, sent: 0, failed: 0, total: c.count || 0, done: false };
+    setProg(p);
+    for (let i = 0; i < 400 && !p.done; i++) {
+      const b = await sendCampaignBatch(c.id);
+      if (b.error) { setErr(b.error); break; }
+      p = { ...p, sent: b.sent || 0, failed: b.failed || 0, done: !!b.done };
+      setProg(p);
+    }
+    setWorking(false); setCheck(null);
+    run(async () => ({ ok: p.done ? `Done: ${p.sent} sent${p.failed ? `, ${p.failed} failed` : ""}.` : "Paused. It will continue from the Messages page." }));
+  };
+  const resume = async (id: string, total: number) => {
+    setWorking(true);
+    let p = { id, sent: 0, failed: 0, total, done: false };
+    setProg(p);
+    for (let i = 0; i < 400 && !p.done; i++) { const b = await sendCampaignBatch(id); if (b.error) { setErr(b.error); break; } p = { ...p, sent: b.sent || 0, failed: b.failed || 0, done: !!b.done }; setProg(p); }
+    setWorking(false);
+    run(async () => ({ ok: p.done ? `Done: ${p.sent} sent.` : "Paused." }));
+  };
+
+  const camps = mk?.campaigns || [];
+  const monthSms = camps.filter((c) => c.created_at.slice(0, 7) === new Date().toISOString().slice(0, 7)).reduce((a, c) => a + c.parts, 0);
+  return (
+    <>
+      <div className="oc-head"><div><h1>Messages</h1><div className="sub">Send SMS from <b>{data.sms?.sender || "SHEHENA"}</b> to your clients and prospects. Paid from your NextSMS balance ({data.sms?.balance != null ? data.sms.balance.toLocaleString("en-US") : "—"} SMS left). Sent between 08:00 and 19:00 only.</div></div></div>
+      {mk === null ? <div className="oc-card"><p className="note">Run migration 0035_campaigns.sql in Supabase to turn on Messages.</p></div> : <>
+      <div className="mk-grid">
+        <div className="oc-card">
+          <div className="oc-hd"><h2>1 · Who gets it</h2></div>
+          <div className="mk-aud" role="tablist">
+            {([["prospects", "Prospects", prospectCount], ["clients", "Clients", clientCount], ["paste", "Paste numbers", pasteCount]] as const).map(([k, l, n]) => (
+              <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setCheck(null); }}><b>{l}</b><span>{n} {n === 1 ? "person" : "people"}</span></button>))}
+          </div>
+          {kind === "clients" && <><div className="chips">{CL_STATUS.map(([k, l]) => <button key={k} className={`chip${cl.includes(k) ? " on" : ""}`} onClick={() => toggle(cl, setCl, k)}>{l}</button>)}</div>
+            <p className="note">Goes to each client company&apos;s phone number (set on the client). {"{name}"} = their Admin&apos;s first name, {"{company}"} = company name.</p></>}
+          {kind === "prospects" && <><div className="chips">{PR_STATUS.map(([k, l]) => <button key={k} className={`chip${pr.includes(k) ? " on" : ""}`} onClick={() => toggle(pr, setPr, k)}>{l}</button>)}</div>
+            <p className="note">From <b>Demo requests</b> and your sales team&apos;s leads, by stage.</p></>}
+          {kind === "paste" && <><textarea rows={6} value={paste} onChange={(e) => { setPaste(e.target.value); setCheck(null); }} placeholder={"One person per line: phone, name, company\n0713 123 105, Juma, G2K Transporter\n0754 998 877, Neema"} className="mk-paste" />
+            <p className="note">Only people who gave you their number for business. Duplicates and opted-out numbers are removed.</p></>}
+        </div>
+
+        <div className="oc-card">
+          <div className="oc-hd"><h2>2 · Message</h2>
+            <select className="mk-tpl" value="" onChange={(e) => { const t = MK_TEMPLATES[Number(e.target.value)]; if (t) { setBody(t.text); setCheck(null); } }} aria-label="Use a template">
+              <option value="">Use a template…</option>
+              {["Prospects", "Clients"].map((g) => <optgroup key={g} label={g}>{MK_TEMPLATES.map((t, i) => t.group === g ? <option key={i} value={i}>{t.label}</option> : null)}</optgroup>)}
+            </select></div>
+          <textarea rows={5} className="mk-body" value={body} onChange={(e) => { setBody(e.target.value); setCheck(null); }} placeholder="Habari {name}, …" />
+          <div className="mk-meter"><span>{body.trim().length} characters · <b>{parts || 0} SMS</b> each{parts > 1 ? " (keep under 160 for 1 SMS)" : ""}</span>
+            <span><button className="linkbtn" onClick={() => setBody((b) => b + "{name}")}>+ {"{name}"}</button> <button className="linkbtn" onClick={() => setBody((b) => b + "{company}")}>+ {"{company}"}</button></span></div>
+          {noStop && <p className="err" style={{ marginTop: 6 }}>Add “STOP kujiondoa” so prospects can opt out. <button className="linkbtn" onClick={() => setBody((b) => b.trim() + " STOP kujiondoa")}>Add it</button></p>}
+          <div className="testsms" style={{ marginTop: 10 }}>
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Your phone" aria-label="Phone for test" />
+            <button className="btn sm" disabled={busy || body.trim().length < 10 || phone.replace(/\D/g, "").length < 9} onClick={() => run(() => testCampaign(phone, body))}>Send me a test</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="oc-card mk-send">
+        <div className="oc-hd"><h2>3 · Send</h2></div>
+        <div className="mk-when">
+          <label className={when === "now" ? "on" : ""}><input type="radio" checked={when === "now"} onChange={() => setWhen("now")} /> Now</label>
+          <label className={when === "later" ? "on" : ""}><input type="radio" checked={when === "later"} onChange={() => { setWhen("later"); if (!at) setAt(tomorrow9()); }} /> Later</label>
+          {when === "later" && <input type="datetime-local" value={at} onChange={(e) => setAt(e.target.value)} aria-label="Send at (Tanzania time)" />}
+          {when === "now" && quiet && <span className="sub">It&apos;s outside 08:00–19:00: choose <b>Later</b>.</span>}
+        </div>
+        {!check ? (
+          <button className="btn primary" disabled={working || body.trim().length < 10} onClick={doCheck}>{working ? "Checking…" : "Check before sending"}</button>
+        ) : (
+          <div className="mk-confirm">
+            <div className="mk-sum">
+              <div><span>People</span><b>{check.count.toLocaleString("en-US")}</b></div>
+              <div><span>SMS used</span><b>{check.sms.toLocaleString("en-US")}</b></div>
+              <div><span>Removed</span><b>{check.optedOut + check.invalid}</b><small>{check.optedOut} opted out · {check.invalid} no valid number</small></div>
+            </div>
+            {check.sample && <div className="mk-sample"><span className="lbl">First person will get</span><p>{check.sample}</p></div>}
+            {data.sms?.balance != null && check.sms > data.sms.balance && <p className="err">Not enough SMS on your NextSMS balance ({data.sms.balance.toLocaleString("en-US")}).</p>}
+            <div className="actions">
+              <button className="btn primary" disabled={working || !check.count || (when === "later" && !at)} onClick={doSend}>{working ? "Sending…" : when === "later" ? `Schedule for ${check.count} ${check.count === 1 ? "person" : "people"}` : `Send to ${check.count} ${check.count === 1 ? "person" : "people"} now`}</button>
+              <button className="btn" disabled={working} onClick={() => setCheck(null)}>Change</button>
+            </div>
+          </div>
+        )}
+        {prog && <div className="mk-prog"><div className="bar"><i style={{ width: `${prog.total ? Math.round(((prog.sent + prog.failed) / prog.total) * 100) : 0}%` }} /></div><span>{prog.done ? "✓ Done" : "Sending…"} {prog.sent + prog.failed} of {prog.total}{prog.failed ? ` · ${prog.failed} failed` : ""}{!prog.done && " · keep this page open"}</span></div>}
+        {err && <p className="err" style={{ marginTop: 8 }}>{err}</p>}
+      </div>
+
+      <div className="sheet-cols" style={{ marginTop: 14 }}>
+        <div className="oc-card">
+          <div className="oc-hd"><h2>Sent messages</h2><span className="sub">{monthSms.toLocaleString("en-US")} SMS this month</span></div>
+          {camps.length ? <ul className="mk-hist">{camps.map((c) => (
+            <li key={c.id}>
+              <div className="mk-hist-h"><b>{c.audience}</b><span className={`pill ${c.status === "done" ? "acc-active" : c.status === "cancelled" ? "acc-suspended" : "acc-trial"}`}>{c.status === "done" ? "Sent" : c.status === "scheduled" ? `Scheduled ${c.scheduled_for ? fmtDate(c.scheduled_for) : ""}` : c.status === "sending" ? "Sending" : "Stopped"}</span></div>
+              <p>{c.body}</p>
+              <div className="sub">{fmtDate(c.created_at)} · {c.sent}/{c.recipients} sent{c.failed ? ` · ${c.failed} failed` : ""} · {c.parts} SMS</div>
+              {(c.status === "sending" || c.status === "scheduled") && <div className="actions" style={{ marginTop: 6 }}>
+                {c.status === "sending" && <button className="btn sm" disabled={working} onClick={() => resume(c.id, c.recipients)}>Continue sending</button>}
+                <button className="btn sm" disabled={busy || working} onClick={() => run(() => cancelCampaign(c.id))}>Stop</button></div>}
+            </li>))}</ul> : <p className="sub">Nothing sent yet.</p>}
+        </div>
+        <div className="oc-card">
+          <div className="oc-hd"><h2>Opt-out list</h2><span className="sub">{mk?.optout.length || 0} number{mk?.optout.length === 1 ? "" : "s"}</span></div>
+          <p className="sub" style={{ marginTop: 4 }}>People who replied STOP or asked not to get messages. They never get marketing SMS again (cargo SMS from clients are not affected).</p>
+          <div className="testsms" style={{ marginTop: 8 }}>
+            <input value={optText} onChange={(e) => setOptText(e.target.value)} placeholder="0713 123 105, 0754…" aria-label="Numbers to opt out" />
+            <button className="btn sm" disabled={busy || !optText.trim()} onClick={() => run(() => addOptouts(optText, "added by owner"), () => setOptText(""))}>Add</button>
+          </div>
+          {!!mk?.optout.length && <ul className="oc-bundles">{mk.optout.slice(0, 50).map((o) => <li key={o.phone}><div><b>+{o.phone}</b><div className="sub">{fmtDate(o.created_at)}{o.note ? ` · ${o.note}` : ""}</div></div><button className="btn sm" disabled={busy} onClick={() => run(() => removeOptout(o.phone))}>Remove</button></li>)}</ul>}
+        </div>
+      </div>
+      </>}
+    </>
+  );
+}
+const intlPhoneLocal = (v: string) => { const d = (v || "").replace(/\D/g, ""); return d.startsWith("255") ? d : d.startsWith("0") ? "255" + d.slice(1) : d.length === 9 ? "255" + d : d; };
 
 function Pricing({ settings, rows, busy, run }: { settings: OwnerData["settings"]; rows: Row[]; busy: boolean; run: Run }) {
   const [p, setP] = useState({ truck_price: String(settings.truck_price), min_fee: String(settings.min_fee) });

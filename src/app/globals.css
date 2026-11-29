@@ -1063,3 +1063,37 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .wa-tpl-b{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .wa-tpl-b textarea{width:100%;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;resize:vertical}
 .rem-auto{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:var(--surface-2,#F5F7FB);border-radius:10px;font-size:14px}
+/* Messages (owner console) */
+.mk-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:14px}
+.mk-aud{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 12px}
+.mk-aud button{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid #E4E8F1;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;background:#fff}
+.mk-aud button span{font-size:12.5px;color:var(--muted)}
+.mk-aud button.on{border-color:var(--accent);box-shadow:0 0 0 3px rgba(35,64,154,.12);background:#F5F8FF}
+.mk-aud button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.oc-main .chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mk-paste,.mk-body{width:100%;font:inherit;font-size:14.5px;line-height:1.45;padding:10px 12px;border:1px solid var(--line);border-radius:12px;resize:vertical;box-sizing:border-box}
+.mk-body{min-height:120px}
+.mk-tpl{max-width:220px;height:34px;padding:0 8px;border:1px solid var(--line);border-radius:10px;font:inherit;font-size:13.5px;background:#fff}
+.mk-meter{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted);margin-top:6px}
+.mk-send{margin-top:14px}
+.mk-when{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 12px}
+.mk-when label{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:7px 12px;cursor:pointer;font-size:14px}
+.mk-when label.on{border-color:var(--accent);background:#F5F8FF}
+.mk-when input[type=datetime-local]{height:36px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font:inherit}
+.mk-sum{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.mk-sum>div{border:1px solid #E4E8F1;border-radius:12px;padding:10px 12px;display:flex;flex-direction:column}
+.mk-sum span{font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.mk-sum b{font-family:"Space Grotesk",var(--f-display);font-size:22px}
+.mk-sum small{font-size:12px;color:var(--muted)}
+.mk-sample{margin-top:10px;background:#F2F7F2;border:1px solid #D6E9D8;border-radius:12px;padding:10px 12px}
+.mk-sample p{margin:4px 0 0;font-size:14.5px;line-height:1.45}
+.mk-prog{display:flex;align-items:center;gap:12px;margin-top:12px;font-size:14px}
+.mk-prog .bar{flex:1;max-width:360px;height:8px;border-radius:99px;background:#E8ECF4;overflow:hidden}
+.mk-prog .bar i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.mk-hist{list-style:none;margin:6px 0 0;padding:0}
+.mk-hist li{padding:12px 0;border-top:1px solid #EEF1F6}.mk-hist li:first-child{border-top:0}
+.mk-hist-h{display:flex;justify-content:space-between;gap:10px;align-items:center}
+.mk-hist p{margin:4px 0;font-size:14px;color:var(--fg);line-height:1.4}
+@media (max-width:900px){.mk-grid{grid-template-columns:1fr}.mk-aud{grid-template-columns:1fr}.mk-sum{grid-template-columns:1fr 1fr}}
+.oc-main .mk-when label{display:inline-flex;width:auto;margin:0;flex-direction:row;font-weight:500}
+.oc-main .mk-when label input[type=radio]{width:auto;height:auto;margin:0}

@@ -3,14 +3,14 @@
 import http from "node:http";
 import crypto from "node:crypto";
 
-const db = { sms_provider: [], sms_client_logins: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30, wa_account: "", wa_templates: {} }],
+const db = { sms_provider: [], sms_client_logins: [], campaigns: [], campaign_messages: [], sms_optout: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30, wa_account: "", wa_templates: {} }],
   billing_bands: [[0, 1, 80000], [2, 3, 150000], [4, 6, 250000], [7, 10, 350000], [11, null, 450000]].map(([min_trucks, max_trucks, monthly_fee], i) => ({ id: i + 1, min_trucks, max_trucks, monthly_fee })),
   billing_payments: [], sales_agents: [], commissions: [], agent_payouts: [],
   bill_accounts: [], bill_payments: [], claims: [], claim_payments: [], shipment_payments: [], runners: [] };
 const ymd = (d = new Date()) => new Date(d.getTime() + 3 * 3600e3).toISOString().slice(0, 10);
 const plusDays = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-const SERVICE_ONLY = ["company_accounts", "sms_client_logins", "sms_provider", "owner_audit", "leads", "billing_bands", "billing_payments", "sales_agents", "commissions", "agent_payouts"];
-const PK = { company_accounts: "company_id", sms_client_logins: "company_id", sms_provider: "id", platform_settings: "id" };
+const SERVICE_ONLY = ["campaigns", "campaign_messages", "sms_optout", "company_accounts", "sms_client_logins", "sms_provider", "owner_audit", "leads", "billing_bands", "billing_payments", "sales_agents", "commissions", "agent_payouts"];
+const PK = { sms_optout: "phone", company_accounts: "company_id", sms_client_logins: "company_id", sms_provider: "id", platform_settings: "id" };
 const suspended = (cid) => db.company_accounts.find((a) => a.company_id === cid)?.status === "suspended";
 const users = []; // {id,email,password,banned}
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
@@ -93,6 +93,8 @@ const DEFAULTS = {
   trips: { driver: "", driver_phone: "", target: 0, target_set_by: null, status: "loading", departed_at: null, departed_by: null, arrived_at: null, arrived_by: null, ownership: "own", owner_name: "", rent_cost: 0, mawb: "", airline: "" },
   shipments: { no_reminders: false, kg: null, method: null, paid_at: null, paid_by: null, notes: "", status: "received", trip_id: null, loaded_at: null, transit_at: null, arrived_at: null, collected_at: null, collected_by: null, notices: [], items: [], found_on_arrival: false, found_note: "", checked_by: null, checked_at: null, account_id: null, gross_charge: null, discount: 0, discount_reason: "", discount_by: null, discount_at: null, dn_no: null, collector_name: "", collector_phone: "", collector_id: "", collect_note: "", paid_amount: 0, runner_name: "", runner_phone: "", runner_out_at: null, runner_by: null, runner_settled_at: null, runner_amount: 0, runner_id: null, edited_at: null, edited_by: null, edit_log: [] },
   bill_accounts: { phone: "", notes: "", active: true, station: null },
+  campaign_messages: { status: "pending", error: "", provider_id: "", parts: 0, sent_at: null, name: "" },
+  campaigns: { status: "sending", recipients: 0, sent: 0, failed: 0, parts: 0, finished_at: null, scheduled_for: null },
   bill_payments: { method: "", reference: "", note: "" },
   claims: { station: null, shipment_id: null, waybill: "", customer_phone: "", description: "", goods_value: 0, compensation: 0, closed: false },
   runners: { phone: "", station: null, active: true },
@@ -179,7 +181,12 @@ http.createServer(async (req, res) => {
     const role = c.profile?.role;
     const wantRows = (req.headers.prefer || "").includes("return=representation");
     const out = (rows) => single ? (rows.length === 1 ? send(res, 200, rows[0]) : send(res, 406, { message: "JSON object requested, multiple (or no) rows returned", code: "PGRST116" })) : send(res, 200, rows);
-    if (req.method === "GET") return out(applyFilters(visible(c, table, db[table]), url.searchParams));
+    if (req.method === "GET" || req.method === "HEAD") {
+      const rows = applyFilters(visible(c, table, db[table]), url.searchParams);
+      if ((req.headers.prefer || "").includes("count=")) res.setHeader("Content-Range", `${rows.length ? "0-" + (rows.length - 1) : "*"}/${rows.length}`);
+      if (req.method === "HEAD") { res.statusCode = 200; return res.end(); }
+      return out(rows);
+    }
     if (req.method === "POST") {
       const b = await readBody(req);
       const list = (Array.isArray(b) ? b : [b]).map((r) => ({ id: crypto.randomUUID(), created_at: new Date().toISOString(), ...DEFAULTS[table], ...r }));
