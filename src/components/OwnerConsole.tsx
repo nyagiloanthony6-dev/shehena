@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -14,7 +14,7 @@ import {
 } from "@/lib/billing";
 import { downloadAgentStatement, downloadSubscriptionReceipt } from "./billingPdf";
 import { signOut } from "@/app/login/actions";
-import { ROLES, fmtDate, tzs, type Role } from "@/lib/domain";
+import { ROLES, fmtDate, tzs, SMS_TEMPLATES, SMS_BLANKS, WA_SUGGESTED, type Role } from "@/lib/domain";
 
 type Status = "trial" | "active" | "overdue" | "suspended";
 type Company = { id: string; name: string; branch: string; phone: string; created_at: string; mode?: string; account_no?: string };
@@ -24,7 +24,7 @@ type Staff = { id: string; company_id: string; full_name: string; email: string;
 type Lead = { id: number; created_at: string; name: string; company: string; phone: string; email: string; region: string; trucks: string; message: string; source: string; status: string };
 type Audit = { id: number; at: string; owner_email: string; company_id: string | null; action: string; detail: Record<string, unknown> };
 export interface OwnerData {
-  sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number> };
+  sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number>; wa?: { account: string; templates: Record<string, { name: string; text: string }> } | null };
   me: string; hasCompany: boolean; error: string;
   companies: Company[]; accounts: Account[]; stats: Stat[]; staff: Staff[]; audit: Audit[]; leads: Lead[]; siteUrl: string;
   settings: { signup_open: boolean; announcement: string; announcement_updated_at: string | null } & BillingSettings;
@@ -973,6 +973,24 @@ function SmsCard({ r, busy, run, shared, stdPrice, keys }: { r: Row; busy: boole
         </div>
       )}
       <ClientKey r={r} busy={busy} run={run} keys={keys} sender={co.sms_sender || shared} />
+      <ClientWa r={r} busy={busy} run={run} />
+    </div>
+  );
+}
+
+/** A client's own WhatsApp account in NextSMS (empty = the shared one). */
+function ClientWa({ r, busy, run }: { r: Row; busy: boolean; run: Run }) {
+  const cur = (r as unknown as { wa_account?: string | null }).wa_account;
+  const [a, setA] = useState(cur || "");
+  if (cur === undefined) return null;
+  return (
+    <div className="snd-owner">
+      <div className="lbl" style={{ marginTop: 6 }}>WhatsApp account for this client</div>
+      <p className="sub" style={{ margin: "2px 0 8px" }}>{cur ? <>WhatsApp goes out from <b>{cur}</b>.</> : <>Uses the <b>shared WhatsApp account</b> (SMS page). Set a name only if this client has its own WhatsApp account in NextSMS, with the same template names.</>}</p>
+      <div className="testsms">
+        <input value={a} onChange={(e) => setA(e.target.value)} placeholder="Client's WhatsApp account name" aria-label="Client WhatsApp account" />
+        <button className="btn sm" disabled={busy || a.trim() === (cur || "")} onClick={() => run(() => setClientWaAccount(r.id, a))}>{a.trim() ? "Save account" : "Use shared account"}</button>
+      </div>
     </div>
   );
 }
@@ -1096,7 +1114,48 @@ function SmsPage({ data, rows, busy, run, open }: { data: OwnerData; rows: Row[]
           </div>
         </div>
       </div>
+      <WhatsAppSetup wa={sms?.wa} busy={busy} run={run} />
     </>
+  );
+}
+
+/** WhatsApp: the shared account in NextSMS and the Meta-approved template for each message. */
+function WhatsAppSetup({ wa, busy, run }: { wa?: { account: string; templates: Record<string, { name: string; text: string }> } | null; busy: boolean; run: Run }) {
+  const [account, setAccount] = useState(wa?.account || "");
+  const [tpl, setTpl] = useState<Record<string, { name: string; text: string }>>(() => wa?.templates || {});
+  const [phone, setPhone] = useState("");
+  const [open, setOpen] = useState<string | null>(null);
+  if (wa === undefined) return null;
+  const ready = SMS_TEMPLATES.filter((t) => tpl[t.key]?.name?.trim()).length;
+  const set = (k: string, f: "name" | "text", v: string) => setTpl((x) => ({ ...x, [k]: { name: x[k]?.name || "", text: x[k]?.text || "", [f]: v } }));
+  return (
+    <div className="oc-card" style={{ marginTop: 14 }}>
+      <div className="oc-hd"><h2>WhatsApp</h2>{wa && account.trim() && ready > 0 ? <span className="pill acc-active">{ready} of {SMS_TEMPLATES.length} messages ready</span> : <span className="pill acc-trial">Not set up</span>}</div>
+      {wa === null ? <p className="note">Run migration 0033_whatsapp.sql in Supabase to turn on WhatsApp.</p> : <>
+        <p className="sub" style={{ margin: "4px 0 12px" }}>Clients choose <b>SMS, WhatsApp or both</b> for each automatic message in their Settings › SMS. Each WhatsApp takes 1 from their SMS balance. WhatsApp needs an <b>API token</b> (not a username and password) and, in NextSMS, a WhatsApp account and a Meta-approved template for each message below.</p>
+        <div className="grid2" style={{ maxWidth: 720 }}>
+          <label>Shared WhatsApp account (name in NextSMS › WhatsApp › Accounts)<input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="e.g. SHEHENA" /></label>
+        </div>
+        <div className="wa-tpls">{SMS_TEMPLATES.map((t) => {
+          const x = tpl[t.key] || { name: "", text: "" };
+          return (
+            <div key={t.key} className={`wa-tpl${x.name.trim() ? " on" : ""}`}>
+              <div className="wa-tpl-h"><b>{t.label}</b>{x.name.trim() ? <span className="pill acc-active">Ready</span> : <span className="sub">Not set · goes by SMS</span>}
+                <button type="button" className="btn sm" onClick={() => setOpen(open === t.key ? null : t.key)}>{open === t.key ? "Close" : x.name.trim() ? "Edit" : "Set up"}</button></div>
+              {open === t.key && <div className="wa-tpl-b">
+                <label>Template name (exactly as approved in NextSMS)<input value={x.name} onChange={(e) => set(t.key, "name", e.target.value)} placeholder={`e.g. shehena_${t.key}`} /></label>
+                <label>Approved template text (copy it from NextSMS, with its {"{placeholders}"})
+                  <textarea rows={4} value={x.text} onChange={(e) => set(t.key, "text", e.target.value)} placeholder={WA_SUGGESTED[t.key]?.text} /></label>
+                <p className="note">Placeholders Shehena fills: {SMS_BLANKS.map(([b]) => `{${b}}`).join(" ")}. Unknown ones are sent as “-”.{" "}
+                  <button type="button" className="linkbtn" onClick={() => { const w = WA_SUGGESTED[t.key]; setTpl((v) => ({ ...v, [t.key]: { name: v[t.key]?.name?.trim() || w.name, text: w.text } })); }}>Use Shehena&apos;s suggested template</button> (register the same name and text in NextSMS as a Utility template for Meta approval).</p>
+                {x.name.trim() && <div className="testsms"><input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Your phone" aria-label="Phone for test WhatsApp" />
+                  <button className="btn sm" disabled={busy || phone.replace(/\D/g, "").length < 9} onClick={() => run(() => ownerTestWhatsApp(phone, t.key, undefined, account))}>Send test WhatsApp</button><span className="sub">Save first; uses sample values.</span></div>}
+              </div>}
+            </div>);
+        })}</div>
+        <div className="actions"><button className="btn primary" disabled={busy} onClick={() => run(() => saveWhatsApp(account, tpl))}>Save WhatsApp</button></div>
+      </>}
+    </div>
   );
 }
 

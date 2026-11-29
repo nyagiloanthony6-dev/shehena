@@ -29,6 +29,8 @@ export interface Company {
   sms_sender_requested_at?: string | null;
   /** the client's own SMS wording, by "<kind>_<to>" (migration 0029) */
   sms_templates?: Record<string, string>;
+  /** WhatsApp account (as named in NextSMS) for this company; empty = the shared one. Set by Serengeti Labs. */
+  wa_account?: string | null;
   /** extra features switched on in Settings, e.g. "delivery" (delivery people) */
   features?: string[];
   /** unique Shehena account number (SH10001…) */
@@ -384,7 +386,9 @@ export const initials = (name: string) =>
   (name || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
 
 /** Customer message text, Kiswahili or English, for each notice type. */
-export function message(s: Shipment, kind: NoticeKind, to: NoticeTo, company: Company, plate = "") {
+export function message(s: Shipment, kind: NoticeKind, to: NoticeTo, company: Company, plate?: string): string;
+export function message(s: Shipment, kind: NoticeKind, to: NoticeTo, company: Company, plate: string, want: "vars"): Record<string, string>;
+export function message(s: Shipment, kind: NoticeKind, to: NoticeTo, company: Company, plate = "", want?: "vars"): string | Record<string, string> {
   const sw = company.message_lang !== "en";
   const co = company.name || SYSTEM;
   const ph = company.phone?.trim() || "";
@@ -408,18 +412,18 @@ export function message(s: Shipment, kind: NoticeKind, to: NoticeTo, company: Co
   if (plate === "TBA") plate = "";
   const veh = sw ? (air ? "ndege" : "gari") : (air ? "flight" : "vehicle");
   const day = fmtDay(s.transit_at || new Date().toISOString());
+  const off = officeInfo(company, s.dest);
+  const vars: Record<string, string> = {
+    receiver: s.r_name, sender: s.s_name, waybill: s.no, goods: items, packages: String(s.pkgs),
+    from: O, to: D, truck: plate, date: fmtDay(new Date().toISOString()), departed: day, arrived: s.arrived_at ? fmtDay(s.arrived_at) : "",
+    total: `TZS ${tzs(s.charge)}`, due: `TZS ${tzs(balanceOf(s))}`, paid: `TZS ${tzs(paidOf(s))}`, payment: payLine,
+    pay_how: company.payment_instructions?.trim() || "", company: co, phone: ph,
+    office: off.address || "", office_phone: off.phone || ph, collected_by: s.collector_name || s.r_name,
+  };
+  if (want === "vars") return vars;
   // The client's own wording, if they wrote one for this message.
   const tpl = company.sms_templates?.[`${kind}_${to}`]?.trim();
-  if (tpl) {
-    const off = officeInfo(company, s.dest);
-    return fillTemplate(tpl, {
-      receiver: s.r_name, sender: s.s_name, waybill: s.no, goods: items, packages: String(s.pkgs),
-      from: O, to: D, truck: plate, date: fmtDay(new Date().toISOString()), departed: day, arrived: s.arrived_at ? fmtDay(s.arrived_at) : "",
-      total: `TZS ${tzs(s.charge)}`, due: `TZS ${tzs(balanceOf(s))}`, paid: `TZS ${tzs(paidOf(s))}`, payment: payLine,
-      pay_how: company.payment_instructions?.trim() || "", company: co, phone: ph,
-      office: off.address || "", office_phone: off.phone || ph, collected_by: s.collector_name || s.r_name,
-    });
-  }
+  if (tpl) return fillTemplate(tpl, vars);
   if (kind === "received" && to === "sender") return sw
     ? `Habari ${s.s_name}, tumepokea mzigo wako (${items}) kwenda kwa ${s.r_name}, ${D}. Namba ya risiti: ${s.no}. ${payLine} Asante kwa kutumia ${co}.${ph ? " Simu: " + ph : ""}`
     : `Hello ${s.s_name}, we have received your goods (${items}) for ${s.r_name}, ${D}. Receipt no: ${s.no}. ${payLine} Thank you for using ${co}.${ph ? " Tel: " + ph : ""}`;
@@ -595,7 +599,9 @@ export function moneyIn(s: Shipment, rows?: ShipPayment[]): PayPlace[] {
 }
 
 /** Which SMS Shehena sends by itself for a company. */
-export type SmsAuto = { received_receiver?: boolean; received_sender?: boolean; departed?: boolean; arrived?: boolean; collected_receiver?: boolean; /** older setting, read as collected_receiver */ collected_sender?: boolean; reminder_days?: number };
+/** How an automatic message goes out: SMS, WhatsApp, or both. */
+export type Channel = "sms" | "wa" | "both";
+export type SmsAuto = { /** per message (e.g. received_receiver, departed_receiver): sms (default), wa or both */ channels?: Record<string, Channel>; received_receiver?: boolean; received_sender?: boolean; departed?: boolean; arrived?: boolean; collected_receiver?: boolean; /** older setting, read as collected_receiver */ collected_sender?: boolean; reminder_days?: number };
 export const SMS_EVENTS: { key: keyof SmsAuto; kind: NoticeKind; to: NoticeTo; label: string; help: string }[] = [
   { key: "received_receiver", kind: "received", to: "receiver", label: "Goods received → receiver", help: "Waybill number, goods and destination, when goods are saved" },
   { key: "received_sender", kind: "received", to: "sender", label: "Goods received → sender", help: "Receipt number and payment, when goods are saved" },
@@ -653,3 +659,21 @@ export const SMS_TEMPLATES: { key: string; kind: NoticeKind; to: NoticeTo; label
     sw: "Habari {receiver}, mzigo wako namba {waybill} ({goods}) kutoka kwa {sender} umechukuliwa ofisini {to} {date} na {collected_by}. Asante kwa kutumia {company}. Simu: {phone}",
     en: "Hello {receiver}, your goods, waybill {waybill} ({goods}) from {sender}, were collected at our {to} office on {date} by {collected_by}. Thank you for using {company}. Tel: {phone}" },
 ];
+
+/** A Meta-approved WhatsApp template registered in NextSMS for one message. */
+export type WaTemplate = { name: string; text: string };
+/** Placeholders in an approved WhatsApp template text: {receiver} or {{receiver}}. */
+export const waBlanks = (text: string) => [...new Set([...(text || "").matchAll(/\{\{?\s*(\w+)\s*\}?\}/g)].map((m) => m[1]))];
+/** WhatsApp values can't be empty or hold line breaks / tabs / long runs of spaces. */
+export const waValue = (v: string) => (v || "").replace(/[\r\n\t]+/g, " ").replace(/ {2,}/g, " ").trim().slice(0, 900) || "-";
+/** Channel key for a message: the same key as its template (e.g. departed_receiver). */
+export const msgKey = (kind: NoticeKind, to: NoticeTo) => `${kind}_${to}`;
+/** Suggested WhatsApp templates (Meta: utility; must not start or end with a placeholder). */
+export const WA_SUGGESTED: Record<string, { name: string; text: string }> = {
+  received_receiver: { name: "shehena_received_receiver", text: "Habari {receiver}, mzigo wako ({goods}) kutoka kwa {sender} umepokelewa {from} kwenda {to}. Namba ya mzigo: {waybill}. {payment} Ujumbe kutoka {company}, asante." },
+  received_sender: { name: "shehena_received_sender", text: "Habari {sender}, tumepokea mzigo wako ({goods}) kwenda kwa {receiver}, {to}. Namba ya risiti: {waybill}. {payment} Asante kwa kutumia {company}." },
+  departed_receiver: { name: "shehena_departed", text: "Habari {receiver}, mzigo wako namba {waybill} umepakiwa kwenye gari {truck} na umeondoka {from} kuelekea {to}. Ujumbe kutoka {company}, tutakujulisha ukifika." },
+  arrived_receiver: { name: "shehena_arrived", text: "Habari {receiver}, mzigo wako namba {waybill} ({goods}) umefika {to}. {payment} Fika ofisini {office}, simu {office_phone}, ukiwa na kitambulisho. Ujumbe kutoka {company}, asante." },
+  reminder_receiver: { name: "shehena_reminder", text: "Kumbusho: Habari {receiver}, mzigo wako namba {waybill} upo ofisini {to} tangu {arrived}. Kiasi cha kulipa ni {due}. Ujumbe kutoka {company}, tafadhali fika kuuchukua." },
+  collected_receiver: { name: "shehena_collected", text: "Habari {receiver}, mzigo wako namba {waybill} umechukuliwa ofisini {to} tarehe {date} na {collected_by}. Asante kwa kutumia {company}." },
+};

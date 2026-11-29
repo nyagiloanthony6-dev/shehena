@@ -1,8 +1,8 @@
 "use server";
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { senderFor, sendNotices, smsConfiguredFor, type SmsResult } from "@/lib/sms-server";
-import { cleanSender, SMS_EVENTS, type Company, type NoticeKind, type NoticeTo, type Profile, type Shipment, type SmsAuto } from "@/lib/domain";
+import { senderFor, sendNotices, smsConfiguredFor, waReadyFor, type SmsResult } from "@/lib/sms-server";
+import { cleanSender, SMS_EVENTS, SMS_TEMPLATES, type Channel, type Company, type NoticeKind, type NoticeTo, type Profile, type Shipment, type SmsAuto } from "@/lib/domain";
 
 /** The signed-in staff member and their company. */
 async function caller() {
@@ -80,6 +80,9 @@ export async function saveSmsAuto(auto: SmsAuto): Promise<{ ok?: string; error?:
     const clean: SmsAuto = {};
     for (const e of SMS_EVENTS) clean[e.key] = !!auto[e.key] as never;
     clean.reminder_days = Math.max(0, Math.min(14, Math.round(Number(auto.reminder_days) || 0)));
+    const ch: Record<string, Channel> = {};
+    for (const t of SMS_TEMPLATES) { const v = auto.channels?.[t.key]; if (v === "wa" || v === "both") ch[t.key] = v; }
+    if (Object.keys(ch).length) clean.channels = ch;
     const { error } = await supabaseAdmin().from("companies").update({ sms_auto: clean }).eq("id", company.id);
     if (error) return { error: /sms_auto/.test(error.message) ? "Run database update 0027 in Supabase first." : "Could not save." };
     return { ok: "SMS settings saved." };
@@ -99,7 +102,7 @@ export async function requestSender(name: string): Promise<{ ok?: string; error?
   } catch (e) { return { error: (e as Error).message }; }
 }
 
-export async function smsOverview(): Promise<{ price: number | null; sender: string; shared: boolean; ready: boolean; configured: boolean; balance: number; log: { id: string; created_at: string; kind: string; to_role: string; phone: string; body: string; parts: number; status: string; error: string; auto: boolean; sent_by: string }[]; monthSent: number; topups: { paid_on: string; sms: number; amount: number }[] }> {
+export async function smsOverview(): Promise<{ price: number | null; sender: string; shared: boolean; ready: boolean; configured: boolean; balance: number; wa: string[]; log: { id: string; created_at: string; kind: string; to_role: string; phone: string; body: string; parts: number; status: string; error: string; auto: boolean; sent_by: string; channel?: string }[]; monthSent: number; topups: { paid_on: string; sms: number; amount: number }[] }> {
   try {
     const { me, company } = await caller();
     const admin = supabaseAdmin();
@@ -108,13 +111,13 @@ export async function smsOverview(): Promise<{ price: number | null; sender: str
     const raw = acc?.sms_price ?? ps?.sms_price;
     const price = raw != null && Number(raw) > 0 ? Number(raw) : null;
     const sender = senderFor(company), shared = !company.sms_sender?.trim();
-    if (error || !acc || !("sms_balance" in acc)) return { price, sender, shared, ready: false, configured: await smsConfiguredFor(company.id), balance: 0, log: [], monthSent: 0, topups: [] };
+    if (error || !acc || !("sms_balance" in acc)) return { price, sender, shared, ready: false, configured: await smsConfiguredFor(company.id), balance: 0, wa: [], log: [], monthSent: 0, topups: [] };
     const start = new Date(); start.setUTCDate(1); start.setUTCHours(0, 0, 0, 0);
     const [{ data: log }, { data: month }, { data: tops }] = await Promise.all([
-      admin.from("sms_log").select("id, created_at, kind, to_role, phone, body, parts, status, error, auto, sent_by").eq("company_id", company.id).order("created_at", { ascending: false }).limit(60),
+      admin.from("sms_log").select("*").eq("company_id", company.id).order("created_at", { ascending: false }).limit(60),
       admin.from("sms_log").select("parts").eq("company_id", company.id).eq("status", "sent").gte("created_at", start.toISOString()),
       me.role === "admin" || me.role === "ceo" ? admin.from("sms_topups").select("paid_on, sms, amount").eq("company_id", company.id).order("created_at", { ascending: false }).limit(12) : Promise.resolve({ data: [] }),
     ]);
-    return { price, sender, shared, ready: true, configured: await smsConfiguredFor(company.id), balance: Number(acc?.sms_balance || 0), log: (log || []) as never, monthSent: (month || []).reduce((a, r) => a + Number(r.parts || 0), 0), topups: (tops || []) as never };
-  } catch { return { price: null, sender: "", shared: true, ready: false, configured: false, balance: 0, log: [], monthSent: 0, topups: [] }; }
+    return { price, sender, shared, ready: true, configured: await smsConfiguredFor(company.id), balance: Number(acc?.sms_balance || 0), wa: await waReadyFor(company), log: (log || []) as never, monthSent: (month || []).reduce((a, r) => a + Number(r.parts || 0), 0), topups: (tops || []) as never };
+  } catch { return { price: null, sender: "", shared: true, ready: false, configured: false, balance: 0, wa: [], log: [], monthSent: 0, topups: [] }; }
 }

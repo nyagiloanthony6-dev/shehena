@@ -3,7 +3,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 
-const db = { sms_provider: [], sms_client_logins: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30 }],
+const db = { sms_provider: [], sms_client_logins: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30, wa_account: "", wa_templates: {} }],
   billing_bands: [[0, 1, 80000], [2, 3, 150000], [4, 6, 250000], [7, 10, 350000], [11, null, 450000]].map(([min_trucks, max_trucks, monthly_fee], i) => ({ id: i + 1, min_trucks, max_trucks, monthly_fee })),
   billing_payments: [], sales_agents: [], commissions: [], agent_payouts: [],
   bill_accounts: [], bill_payments: [], claims: [], claim_payments: [], shipment_payments: [], runners: [] };
@@ -99,7 +99,7 @@ const DEFAULTS = {
   customers: { name: "", notes: "" },
   expenses: { kind: "office", trip_id: null, description: "", method: "Cash", paid_to: "", reference: "", updated_at: null, updated_by: null },
   claim_payments: { method: "", reference: "" },
-  companies: { branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: {}, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
+  companies: { branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: {}, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, wa_account: null, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
   profiles: { active: true, station: null },
 };
 

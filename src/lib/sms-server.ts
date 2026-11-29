@@ -1,6 +1,6 @@
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { intlPhone, message, smsParts, type Company, type NoticeKind, type NoticeTo, type Shipment } from "@/lib/domain";
+import { fillTemplate, intlPhone, message, msgKey, smsParts, waBlanks, waValue, type Channel, type Company, type NoticeKind, type NoticeTo, type Shipment, type WaTemplate } from "@/lib/domain";
 
 /**
  * SMS through NextSMS (messaging-service.co.tz).
@@ -126,8 +126,58 @@ export async function providerBalance(header?: string): Promise<{ balance: numbe
   } catch (e) { return { balance: null, error: `Could not reach NextSMS: ${(e as Error).message}` }; }
 }
 
-export type SmsJob = { shipment: Shipment; kind: NoticeKind; to: NoticeTo; auto: boolean; by: string; plate?: string };
-export type SmsResult = { id: string; to: NoticeTo; status: "sent" | "failed" | "no_credit" | "not_configured" | "skipped"; error?: string; parts?: number };
+export type SmsJob = { shipment: Shipment; kind: NoticeKind; to: NoticeTo; auto: boolean; by: string; plate?: string; /** default: the company's choice for automatic messages, else SMS */ channel?: Channel };
+export type SmsResult = { id: string; to: NoticeTo; status: "sent" | "failed" | "no_credit" | "not_configured" | "skipped"; error?: string; parts?: number; channel?: "sms" | "wa" };
+
+/* ---------------- WhatsApp (NextSMS WhatsApp, Meta-approved templates) ---------------- */
+export type WaSetup = { account: string; templates: Record<string, WaTemplate> };
+let waCache: { at: number; w: WaSetup } | null = null;
+export const clearWaSetup = () => { waCache = null; };
+/** The shared WhatsApp account and the approved templates (owner console > SMS > WhatsApp). */
+export async function waSetup(): Promise<WaSetup> {
+  if (waCache && Date.now() - waCache.at < 30_000) return waCache.w;
+  let w: WaSetup = { account: "", templates: {} };
+  try {
+    const { data } = await supabaseAdmin().from("platform_settings").select("wa_account, wa_templates").eq("id", 1).maybeSingle();
+    if (data) w = { account: String(data.wa_account || "").trim(), templates: (data.wa_templates || {}) as Record<string, WaTemplate> };
+  } catch { /* 0033 not run yet */ }
+  waCache = { at: Date.now(), w };
+  return w;
+}
+/** Which messages this company can send on WhatsApp (an account and an approved template). */
+export async function waReadyFor(company: Pick<Company, "wa_account">): Promise<string[]> {
+  const w = await waSetup();
+  if (!(company.wa_account?.trim() || w.account)) return [];
+  return Object.entries(w.templates).filter(([, t]) => t?.name?.trim()).map(([k]) => k);
+}
+/** Send one WhatsApp template message. Needs an API token (Bearer). */
+export async function sendWhatsApp(login: Creds, account: string, template: string, phone: string, params: Record<string, string>, reference: string): Promise<Sent> {
+  if (!isV2(login.header)) return { ok: false, id: "", error: "WhatsApp needs an API token (not a username and password)." };
+  try {
+    const body: Record<string, unknown> = { account, template, to: [Number(phone)], reference: reference.replace(/\s+/g, "").slice(0, 50) };
+    if (Object.keys(params).length) body.personalisation = [params];
+    const res = await fetch(HOST + (env("NEXTSMS_WA_PATH") || "/api/whatsapp/v2/text/single"), {
+      method: "POST", headers: { Authorization: login.header, "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify(body), cache: "no-store",
+    });
+    const b = await res.json().catch(() => ({}));
+    const m = (b?.messages || b?.data?.messages || [])[0] || {};
+    const group = String(m?.status?.groupName || m?.groupName || "").toUpperCase();
+    if (!res.ok || group === "REJECTED" || group === "UNDELIVERABLE") return { ok: false, id: String(m?.messageId || ""), error: neutral(String(m?.status?.description || b?.message || b?.error || `Serengeti Labs WhatsApp answered ${res.status}`)) };
+    return { ok: true, id: String(m?.messageId ?? ""), error: "" };
+  } catch (e) { return { ok: false, id: "", error: neutral((e as Error).message || "Could not reach Serengeti Labs WhatsApp") }; }
+}
+/** Values for a template's placeholders, from the consignment. */
+const waParamsFor = (t: WaTemplate, vars: Record<string, string>) => Object.fromEntries(waBlanks(t.text).map((k) => [k, waValue(vars[k] ?? "")]));
+/** Owner console: one test WhatsApp with sample values (not charged to any client). */
+export async function sendTestWhatsApp(phone: string, key: string, companyId?: string | null, account?: string) {
+  const w = await waSetup();
+  const t = w.templates[key];
+  if (!t?.name) return { ok: false, id: "", error: "Save this template's name first." };
+  const login = await loginFor(companyId);
+  if (!login) return { ok: false, id: "", error: "Not connected: connect NextSMS first." };
+  const sample: Record<string, string> = { receiver: "Asha", sender: "Juma", waybill: "DAR-DOD-0042", goods: "Mabegi 3", packages: "3", from: "Dar", to: "Dodoma", truck: "T123 ABC", date: "29 Nov", departed: "29 Nov", arrived: "30 Nov", total: "TZS 45,000", due: "TZS 0", paid: "TZS 45,000", payment: "Malipo: TZS 45,000 - IMELIPWA.", pay_how: "M-Pesa", company: "Shehena", phone: "0713123105", office: "Majengo", office_phone: "0713123105", collected_by: "Asha" };
+  return sendWhatsApp(login, account || w.account, t.name, phone, waParamsFor(t, sample), `test-${Date.now()}`);
+}
 
 /**
  * Send customer notices for one company: builds each message, takes the SMS off the company's
@@ -136,33 +186,45 @@ export type SmsResult = { id: string; to: NoticeTo; status: "sent" | "failed" | 
 export async function sendNotices(company: Company, jobs: SmsJob[]): Promise<SmsResult[]> {
   const admin = supabaseAdmin();
   const out: SmsResult[] = [];
+  const login = await loginFor(company.id);
+  const wa = await waSetup();
+  const waAccount = company.wa_account?.trim() || wa.account;
   for (const j of jobs) {
     const s = j.shipment;
     const phone = intlPhone(j.to === "sender" ? s.s_phone : s.r_phone);
     if (!/^255[67]\d{8}$/.test(phone)) { out.push({ id: s.id, to: j.to, status: "skipped", error: "No valid phone number" }); continue; }
-    const text = message(s, j.kind, j.to, company, j.plate || "");
-    const parts = smsParts(text);
-    const log = (status: SmsResult["status"], provider_id = "", error = "") => admin.from("sms_log").insert({
-      company_id: company.id, shipment_id: s.id, kind: j.kind, to_role: j.to, phone, body: text, parts: status === "sent" ? parts : 0,
-      status, provider_id, error, auto: j.auto, sent_by: j.by,
-    });
-    const login = await loginFor(company.id);
-    if (!login) { await log("not_configured"); out.push({ id: s.id, to: j.to, status: "not_configured" }); continue; }
-    const { data: left } = await admin.rpc("sms_take", { p_company: company.id, p_n: parts });
-    if (left === null || left === undefined) { await log("no_credit"); out.push({ id: s.id, to: j.to, status: "no_credit", parts }); continue; }
-    const r = await nextSms(senderFor(company), phone, text, `${s.no}-${j.kind}-${j.to}`.slice(0, 60), login);
-    if (!r.ok) {
-      await admin.rpc("sms_give", { p_company: company.id, p_n: parts });
-      await log("failed", r.id, r.error);
-      out.push({ id: s.id, to: j.to, status: "failed", error: r.error, parts });
-      continue;
+    const key = msgKey(j.kind, j.to);
+    const tpl = wa.templates[key];
+    const want: Channel = j.channel || (j.auto ? company.sms_auto?.channels?.[key] || "sms" : "sms");
+    const canWa = !!(waAccount && tpl?.name);
+    // WhatsApp chosen but not set up for this message: fall back to SMS so the customer still hears.
+    const chans: ("sms" | "wa")[] = want === "both" ? (canWa ? ["wa", "sms"] : ["sms"]) : want === "wa" ? [canWa ? "wa" : "sms"] : ["sms"];
+    for (const ch of chans) {
+      const vars = ch === "wa" ? message(s, j.kind, j.to, company, j.plate || "", "vars") : null;
+      const text = ch === "wa" ? fillTemplate(tpl!.text, vars!) : message(s, j.kind, j.to, company, j.plate || "");
+      const parts = ch === "wa" ? 1 : smsParts(text);
+      const log = (status: SmsResult["status"], provider_id = "", error = "") => admin.from("sms_log").insert({
+        company_id: company.id, shipment_id: s.id, kind: j.kind, to_role: j.to, phone, body: text, parts: status === "sent" ? parts : 0,
+        status, provider_id, error, auto: j.auto, sent_by: j.by, ...(ch === "wa" ? { channel: "wa" } : {}),
+      });
+      if (!login) { await log("not_configured"); out.push({ id: s.id, to: j.to, status: "not_configured", channel: ch }); continue; }
+      const { data: left } = await admin.rpc("sms_take", { p_company: company.id, p_n: parts });
+      if (left === null || left === undefined) { await log("no_credit"); out.push({ id: s.id, to: j.to, status: "no_credit", parts, channel: ch }); continue; }
+      const ref = `${s.no}-${j.kind}-${j.to}`.slice(0, 50);
+      const r = ch === "wa" ? await sendWhatsApp(login, waAccount, tpl!.name, phone, waParamsFor(tpl!, vars!), ref) : await nextSms(senderFor(company), phone, text, ref, login);
+      if (!r.ok) {
+        await admin.rpc("sms_give", { p_company: company.id, p_n: parts });
+        await log("failed", r.id, r.error);
+        out.push({ id: s.id, to: j.to, status: "failed", error: r.error, parts, channel: ch });
+        continue;
+      }
+      await log("sent", r.id);
+      // Mark the consignment so the app shows "✓ sent" (same list the WhatsApp/SMS buttons use).
+      const { data: cur } = await admin.from("shipments").select("notices").eq("id", s.id).maybeSingle();
+      const notices = [...((cur?.notices as unknown[]) || []), { kind: j.kind, to: j.to, channel: ch === "wa" ? "WhatsApp" : "SMS", auto: true, at: new Date().toISOString(), by: j.auto ? "Shehena (automatic)" : j.by }];
+      await admin.from("shipments").update({ notices }).eq("id", s.id);
+      out.push({ id: s.id, to: j.to, status: "sent", parts, channel: ch });
     }
-    await log("sent", r.id);
-    // Mark the consignment so the app shows "✓ SMS sent" (same list the WhatsApp/SMS buttons use).
-    const { data: cur } = await admin.from("shipments").select("notices").eq("id", s.id).maybeSingle();
-    const notices = [...((cur?.notices as unknown[]) || []), { kind: j.kind, to: j.to, channel: "SMS", auto: true, at: new Date().toISOString(), by: j.auto ? "Shehena (automatic)" : j.by }];
-    await admin.from("shipments").update({ notices }).eq("id", s.id);
-    out.push({ id: s.id, to: j.to, status: "sent", parts });
   }
   return out;
 }

@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useStore } from "../store";
 import { RegionOptions } from "../RegionOptions";
-import { FEATURES, REGIONS, ROLES, isAir, regionsFor, terms, officesOf, fmtDay, regShort, tzs, type Trip, type Profile, type Role, type Vehicle, type OfficeInfo, SMS_EVENTS, message, smsParts, prettyPhone, fmtDate, type SmsAuto, cleanSender, SMS_TEMPLATES, SMS_BLANKS, unknownBlanks, type Company, type NoticeKind, type NoticeTo, type Shipment } from "@/lib/domain";
+import { FEATURES, REGIONS, ROLES, isAir, regionsFor, terms, officesOf, fmtDay, regShort, tzs, type Trip, type Profile, type Role, type Vehicle, type OfficeInfo, SMS_EVENTS, message, smsParts, prettyPhone, fmtDate, type SmsAuto, cleanSender, SMS_TEMPLATES, SMS_BLANKS, unknownBlanks, type Company, type NoticeKind, type NoticeTo, type Shipment, msgKey, type Channel } from "@/lib/domain";
 import { createStaff, setStaffActive, setStaffPassword, setStaffRole } from "@/app/app/actions";
 import { requestSender, saveSmsAuto, smsOverview } from "@/app/app/sms-actions";
 import { ACTIVE_DAYS, dayLabel, monthLabel, monthOf, planLabel, type Subscription } from "@/lib/billing";
@@ -438,13 +438,14 @@ function SmsSettings({ sub }: { sub?: Subscription | null }) {
       <SenderCard data={data} admin={admin} />
 
       <div className="sb-card">
-        <div className="sb-h"><div><h3>Send automatically</h3><div className="sub">Shehena sends these SMS by itself, from your SMS balance. You can still send any message by hand with the Send SMS button.</div></div></div>
+        <div className="sb-h"><div><h3>Send automatically</h3><div className="sub">Shehena sends these messages by itself, from your SMS balance{data?.wa?.length ? ". Choose SMS, WhatsApp or both for each (1 WhatsApp = 1 SMS from your balance)" : ""}. You can still send any message by hand with the Send SMS button.</div></div></div>
         <div className="sms-rules">{SMS_EVENTS.map((e) => (
           <label key={e.key} className={`sms-rule${auto[e.key] ? " on" : ""}`}>
             <span className="sms-sw"><input type="checkbox" role="switch" checked={!!auto[e.key]} disabled={!admin || !ready} onChange={(x) => setAuto({ ...auto, [e.key]: x.target.checked })} /><i /></span>
             <span><b>{e.label}</b><span className="sub">{e.help}</span></span>
             <button type="button" className="sms-eye" onClick={(x) => { x.preventDefault(); setOpen(open === e.key ? null : e.key); }}>{open === e.key ? "Hide" : "Example"}</button>
             {open === e.key && <span className="sms-ex">{exampleSms(company, e.kind, e.to)}</span>}
+            {!!auto[e.key] && data?.wa?.includes(msgKey(e.kind, e.to)) && <ChannelPick k={msgKey(e.kind, e.to)} auto={auto} setAuto={setAuto} disabled={!admin || !ready} />}
           </label>))}
           <label className={`sms-rule${auto.reminder_days ? " on" : ""}`}>
             <span className="sms-sw"><input type="checkbox" role="switch" checked={!!auto.reminder_days} disabled={!admin || !ready} onChange={(x) => setAuto({ ...auto, reminder_days: x.target.checked ? 3 : 0 })} /><i /></span>
@@ -452,6 +453,7 @@ function SmsSettings({ sub }: { sub?: Subscription | null }) {
               <select value={auto.reminder_days || 3} disabled={!admin || !ready || !auto.reminder_days} onClick={(x) => x.preventDefault()} onChange={(x) => setAuto({ ...auto, reminder_days: Number(x.target.value) })} style={{ width: "auto", display: "inline-block", margin: "0 6px", height: 30, padding: "0 6px" }}>
                 {[1, 2, 3, 5, 7].map((d) => <option key={d} value={d}>{d}</option>)}</select>
               day{(auto.reminder_days || 3) === 1 ? "" : "s"} (sent in the morning)</span></span>
+            {!!auto.reminder_days && data?.wa?.includes("reminder_receiver") && <ChannelPick k="reminder_receiver" auto={auto} setAuto={setAuto} disabled={!admin || !ready} />}
           </label>
         </div>
         {admin ? (
@@ -469,7 +471,7 @@ function SmsSettings({ sub }: { sub?: Subscription | null }) {
             <summary>
               <span className={`sms-dot ${c}`} />
               <span className="sms-li-m"><b>{KIND_LABEL[l.kind] || l.kind}</b> → {l.to_role === "sender" ? "sender" : "receiver"} <span className="mono sub">{prettyPhone(l.phone)}</span>
-                <span className="sub">{fmtDate(l.created_at)} · {l.auto ? "automatic" : `by ${l.sent_by}`}{l.parts > 1 ? ` · ${l.parts} SMS` : ""}</span></span>
+                <span className="sub">{l.channel === "wa" ? "WhatsApp · " : ""}{fmtDate(l.created_at)} · {l.auto ? "automatic" : `by ${l.sent_by}`}{l.parts > 1 ? ` · ${l.parts} SMS` : ""}</span></span>
               <span className={`sms-st ${c}`}>{t}</span>
             </summary>
             <p>{l.body}</p>{l.error && <p className="err">{l.error.replace(/next\s*-?\s*sms/gi, "Serengeti Labs SMS")}</p>}
@@ -632,5 +634,17 @@ export default function Settings({ sub, initialTab = "company" }: { sub?: Subscr
       {tab === "sms" && <SmsSettings sub={sub} />}
       {tab === "subscription" && sub && <SubscriptionCard sub={sub} />}
     </section>
+  );
+}
+
+/** SMS, WhatsApp or both, for one automatic message. */
+function ChannelPick({ k, auto, setAuto, disabled }: { k: string; auto: SmsAuto; setAuto: (a: SmsAuto) => void; disabled: boolean }) {
+  const cur: Channel = auto.channels?.[k] || "sms";
+  const set = (c: Channel) => { const ch = { ...(auto.channels || {}) }; if (c === "sms") delete ch[k]; else ch[k] = c; setAuto({ ...auto, channels: ch }); };
+  return (
+    <span className="ch-pick" role="radiogroup" aria-label="Send by" onClick={(x) => x.preventDefault()}>
+      {([["sms", "SMS"], ["wa", "WhatsApp"], ["both", "Both"]] as [Channel, string][]).map(([c, l]) => (
+        <button key={c} type="button" role="radio" aria-checked={cur === c} className={cur === c ? "on" : ""} disabled={disabled} onClick={() => set(c)}>{l}</button>))}
+    </span>
   );
 }

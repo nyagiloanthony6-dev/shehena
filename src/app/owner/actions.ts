@@ -1,7 +1,7 @@
 "use server";
 import { allRows } from "@/lib/all-rows";
-import { cleanSender, intlPhone } from "@/lib/domain";
-import { checkLogin, clearSmsLogin, clientBalance, sendTestSms, testSmsKey, testSmsLogin } from "@/lib/sms-server";
+import { cleanSender, intlPhone, SMS_TEMPLATES, type WaTemplate } from "@/lib/domain";
+import { checkLogin, clearSmsLogin, clearWaSetup, clientBalance, sendTestSms, sendTestWhatsApp, testSmsKey, testSmsLogin } from "@/lib/sms-server";
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { currentOwner, type AccountStatus } from "@/lib/owner";
@@ -622,5 +622,48 @@ export async function checkClientSms(company_id: string): Promise<Result> {
     if (!r) return { error: "This client has no API key yet." };
     if (r.error) return { error: r.error.replace("Check the username and password.", "Check the API key.") };
     return { ok: `✓ Key works${r.balance !== null ? ` · ${r.balance.toLocaleString("en-US")} SMS on it` : ""}.` };
+  } catch (e) { return fail(e); }
+}
+
+const waName = (v: string) => (v || "").trim().replace(/\s+/g, " ").slice(0, 60);
+/** WhatsApp: the shared account name in NextSMS and the approved template (name + text) for each message. */
+export async function saveWhatsApp(account: string, templates: Record<string, WaTemplate>): Promise<Result> {
+  try {
+    const by = await owner();
+    const clean: Record<string, WaTemplate> = {};
+    for (const t of SMS_TEMPLATES) {
+      const x = templates[t.key];
+      const name = (x?.name || "").trim().replace(/\s+/g, "_").slice(0, 80);
+      if (name) clean[t.key] = { name, text: (x?.text || "").trim().slice(0, 1024) };
+    }
+    const { error } = await supabaseAdmin().from("platform_settings").update({ wa_account: waName(account), wa_templates: clean }).eq("id", 1);
+    if (error) return { error: /wa_/.test(error.message) ? "Run migration 0033_whatsapp.sql in Supabase first." : "Could not save." };
+    clearWaSetup();
+    await audit(by, "whatsapp", null, { account: waName(account), templates: Object.keys(clean) });
+    revalidatePath("/owner");
+    return { ok: `WhatsApp saved: ${Object.keys(clean).length} message${Object.keys(clean).length === 1 ? "" : "s"} ready. Clients can now choose WhatsApp in Settings › SMS.` };
+  } catch (e) { return fail(e); }
+}
+/** A client's own WhatsApp account (empty = the shared one). */
+export async function setClientWaAccount(company_id: string, account: string): Promise<Result> {
+  try {
+    const by = await owner();
+    const a = waName(account);
+    const { error } = await supabaseAdmin().from("companies").update({ wa_account: a || null }).eq("id", company_id);
+    if (error) return { error: /wa_account/.test(error.message) ? "Run migration 0033_whatsapp.sql in Supabase first." : "Could not save." };
+    await audit(by, "wa_account", company_id, { account: a || null });
+    revalidatePath("/owner");
+    return { ok: a ? `This client's WhatsApp now goes out from "${a}".` : "This client uses the shared WhatsApp account." };
+  } catch (e) { return fail(e); }
+}
+/** Send one test WhatsApp (sample values), with a client's key and account if given. */
+export async function ownerTestWhatsApp(phone: string, key: string, company_id?: string, account?: string): Promise<Result> {
+  try {
+    await owner();
+    const p = intlPhone(phone);
+    if (!/^255[67]\d{8}$/.test(p)) return { error: "Enter a Tanzanian mobile number, e.g. 0713 123 105." };
+    const r = await sendTestWhatsApp(p, key, company_id || null, account?.trim() || undefined);
+    if (!r.ok) return { error: `WhatsApp not sent: ${r.error}` };
+    return { ok: `Test WhatsApp sent to ${phone}. Check the phone.` };
   } catch (e) { return fail(e); }
 }

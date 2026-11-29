@@ -411,5 +411,7 @@ function SmsOnSave({ auto, admin, toR, toS }: { auto?: SmsAuto | null; admin: bo
   const r = !!auto?.received_receiver, sd = !!auto?.received_sender;
   if (!r && !sd) return <p className="note sms-on-save">📩 Automatic SMS on save is off.{admin ? " Switch on “Goods received” in Settings › SMS to text the receiver when you save." : " Ask the Admin to switch it on in Settings › SMS."}</p>;
   const who = [r && (toR ? "receiver" : "receiver (add phone)"), sd && (toS ? "sender" : "sender (add phone)")].filter(Boolean).join(" and ");
-  return <p className="note sms-on-save">📩 When you save, an SMS goes to the <b>{who}</b> automatically.</p>;
+  const ch = [r && auto?.channels?.received_receiver, sd && auto?.channels?.received_sender].filter(Boolean);
+  const how = ch.includes("both") ? "an SMS and a WhatsApp go" : ch.includes("wa") ? (ch.length === [r, sd].filter(Boolean).length ? "a WhatsApp goes" : "a message goes") : "an SMS goes";
+  return <p className="note sms-on-save">📩 When you save, {how} to the <b>{who}</b> automatically.</p>;
 }
