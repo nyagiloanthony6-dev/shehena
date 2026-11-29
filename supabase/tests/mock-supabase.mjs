@@ -91,7 +91,7 @@ function syncPaid(n, old) {
 const DEFAULTS = {
   vehicles: { driver: "", driver_phone: "", target: 0, target_set_by: null, target_set_at: null, ownership: "own", owner_name: "", owner_phone: "", rent_amount: 0, rent_basis: "trip" },
   trips: { driver: "", driver_phone: "", target: 0, target_set_by: null, status: "loading", departed_at: null, departed_by: null, arrived_at: null, arrived_by: null, ownership: "own", owner_name: "", rent_cost: 0, mawb: "", airline: "" },
-  shipments: { kg: null, method: null, paid_at: null, paid_by: null, notes: "", status: "received", trip_id: null, loaded_at: null, transit_at: null, arrived_at: null, collected_at: null, collected_by: null, notices: [], items: [], found_on_arrival: false, found_note: "", checked_by: null, checked_at: null, account_id: null, gross_charge: null, discount: 0, discount_reason: "", discount_by: null, discount_at: null, dn_no: null, collector_name: "", collector_phone: "", collector_id: "", collect_note: "", paid_amount: 0, runner_name: "", runner_phone: "", runner_out_at: null, runner_by: null, runner_settled_at: null, runner_amount: 0, runner_id: null, edited_at: null, edited_by: null, edit_log: [] },
+  shipments: { no_reminders: false, kg: null, method: null, paid_at: null, paid_by: null, notes: "", status: "received", trip_id: null, loaded_at: null, transit_at: null, arrived_at: null, collected_at: null, collected_by: null, notices: [], items: [], found_on_arrival: false, found_note: "", checked_by: null, checked_at: null, account_id: null, gross_charge: null, discount: 0, discount_reason: "", discount_by: null, discount_at: null, dn_no: null, collector_name: "", collector_phone: "", collector_id: "", collect_note: "", paid_amount: 0, runner_name: "", runner_phone: "", runner_out_at: null, runner_by: null, runner_settled_at: null, runner_amount: 0, runner_id: null, edited_at: null, edited_by: null, edit_log: [] },
   bill_accounts: { phone: "", notes: "", active: true, station: null },
   bill_payments: { method: "", reference: "", note: "" },
   claims: { station: null, shipment_id: null, waybill: "", customer_phone: "", description: "", goods_value: 0, compensation: 0, closed: false },
@@ -99,7 +99,7 @@ const DEFAULTS = {
   customers: { name: "", notes: "" },
   expenses: { kind: "office", trip_id: null, description: "", method: "Cash", paid_to: "", reference: "", updated_at: null, updated_by: null },
   claim_payments: { method: "", reference: "" },
-  companies: { branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: {}, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, wa_account: null, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
+  companies: { branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: { reminder_days: 3, reminder_max: 5 }, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, wa_account: null, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
   profiles: { active: true, station: null },
 };
 

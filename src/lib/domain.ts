@@ -192,6 +192,8 @@ export interface Shipment {
   collected_at: string | null;
   collected_by: string | null;
   notices: Notice[];
+  /** staff stopped automatic payment reminders for this consignment */
+  no_reminders?: boolean;
   items?: Item[];
   /** Found on an arrived truck without having been recorded at loading. */
   /** delivery note: who collected the goods at the destination */
@@ -601,7 +603,7 @@ export function moneyIn(s: Shipment, rows?: ShipPayment[]): PayPlace[] {
 /** Which SMS Shehena sends by itself for a company. */
 /** How an automatic message goes out: SMS, WhatsApp, or both. */
 export type Channel = "sms" | "wa" | "both";
-export type SmsAuto = { /** per message (e.g. received_receiver, departed_receiver): sms (default), wa or both */ channels?: Record<string, Channel>; received_receiver?: boolean; received_sender?: boolean; departed?: boolean; arrived?: boolean; collected_receiver?: boolean; /** older setting, read as collected_receiver */ collected_sender?: boolean; reminder_days?: number };
+export type SmsAuto = { /** per message (e.g. received_receiver, departed_receiver): sms (default), wa or both */ channels?: Record<string, Channel>; received_receiver?: boolean; received_sender?: boolean; departed?: boolean; arrived?: boolean; collected_receiver?: boolean; /** older setting, read as collected_receiver */ collected_sender?: boolean; reminder_days?: number; /** most reminders per consignment (default 5) */ reminder_max?: number };
 export const SMS_EVENTS: { key: keyof SmsAuto; kind: NoticeKind; to: NoticeTo; label: string; help: string }[] = [
   { key: "received_receiver", kind: "received", to: "receiver", label: "Goods received → receiver", help: "Waybill number, goods and destination, when goods are saved" },
   { key: "received_sender", kind: "received", to: "sender", label: "Goods received → sender", help: "Receipt number and payment, when goods are saved" },
@@ -677,3 +679,7 @@ export const WA_SUGGESTED: Record<string, { name: string; text: string }> = {
   reminder_receiver: { name: "shehena_reminder", text: "Kumbusho: Habari {receiver}, mzigo wako namba {waybill} upo ofisini {to} tangu {arrived}. Kiasi cha kulipa ni {due}. Ujumbe kutoka {company}, tafadhali fika kuuchukua." },
   collected_receiver: { name: "shehena_collected", text: "Habari {receiver}, mzigo wako namba {waybill} umechukuliwa ofisini {to} tarehe {date} na {collected_by}. Asante kwa kutumia {company}." },
 };
+/** Payment reminders: at most this many per consignment unless the client changes it. */
+export const REMINDER_MAX = 5;
+/** Automatic reminders already sent for a consignment. */
+export const remindersSent = (s: Pick<Shipment, "notices">) => (s.notices || []).filter((n) => n.kind === "reminder").length;

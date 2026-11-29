@@ -9,7 +9,7 @@ import { downloadManifest } from "./manifest";
 import { DeliveryNoteCard, ReleaseForm } from "./release";
 import { GiveToRunner } from "./views/Runners";
 import { smsAfter, useArriveTrip, BulkNotices, Meter, NotifyBlock, PayPill, Slip, StatusPill, TripSummary, downloadReceipt, tripTotals } from "./parts";
-import { shipMatches, plateKey, intlPhone, tripExpenses, sumExp } from "@/lib/domain";
+import { REMINDER_MAX, remindersSent, shipMatches, plateKey, intlPhone, tripExpenses, sumExp } from "@/lib/domain";
 import { ExpenseBatch, catBadge } from "./views/Expenses";
 import { Icon } from "./Icon";
 import { PAY_LABEL, canRecordFound, settled, noPrice, canEditShip } from "@/lib/domain";
@@ -79,6 +79,7 @@ export function ShipmentSheet({ id }: { id: string }) {
         <div className="card"><h3>Payment reminder</h3>
           <p className="note" style={{ marginTop: 0 }}>Waiting since {fmtDate(s.arrived_at)}. Send this if the customer hasn&apos;t come to pay and collect.</p>
           <NotifyBlock s={s} kind="reminder" to="receiver" />
+          <ReminderAuto s={s} />
         </div>
       )}
       {(s.status === "arrived" || s.status === "collected") && (
@@ -567,6 +568,25 @@ function ShipmentClaims({ s }: { s: Shipment }) {
         </div>
       ))}
       {can("claims") && <button className="btn sm" onClick={() => ui.reportClaim(s.id)}>Report lost or damaged goods</button>}
+    </div>
+  );
+}
+
+/** Automatic reminders for one consignment: how many went out, and a switch to stop them. */
+function ReminderAuto({ s }: { s: Shipment }) {
+  const { company, patch, toast, me } = useStore();
+  const days = Number(company.sms_auto?.reminder_days || 0);
+  if (!days) return null;
+  const max = Number(company.sms_auto?.reminder_max || REMINDER_MAX);
+  const sent = remindersSent(s);
+  const stopped = !!s.no_reminders;
+  const toggle = async () => {
+    if (await patch<Shipment>("shipments", s.id, { no_reminders: !stopped })) toast(stopped ? "Automatic reminders back on for this consignment." : "Automatic reminders stopped for this consignment.");
+  };
+  return (
+    <div className="rem-auto">
+      <span>{stopped ? <>⏸ Automatic reminders <b>stopped</b> for this consignment.</> : sent >= max ? <>Automatic reminders finished: <b>{sent} of {max}</b> sent.</> : <>🔔 Automatic reminder every {days} day{days === 1 ? "" : "s"}: <b>{sent} of {max}</b> sent.</>}</span>
+      {me.role !== "ceo" && sent < max && <button className="btn sm" onClick={toggle}>{stopped ? "Restart reminders" : "Stop reminders"}</button>}
     </div>
   );
 }

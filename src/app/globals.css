@@ -1062,3 +1062,4 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .wa-tpl-h{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.wa-tpl-h b{flex:1;min-width:180px}
 .wa-tpl-b{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .wa-tpl-b textarea{width:100%;font:inherit;font-size:14px;padding:9px 11px;border:1px solid var(--line);border-radius:10px;resize:vertical}
+.rem-auto{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 12px;background:var(--surface-2,#F5F7FB);border-radius:10px;font-size:14px}

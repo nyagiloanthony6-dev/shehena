@@ -2,7 +2,7 @@
 import { supabaseServer } from "@/lib/supabase/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { senderFor, sendNotices, smsConfiguredFor, waReadyFor, type SmsResult } from "@/lib/sms-server";
-import { cleanSender, SMS_EVENTS, SMS_TEMPLATES, type Channel, type Company, type NoticeKind, type NoticeTo, type Profile, type Shipment, type SmsAuto } from "@/lib/domain";
+import { cleanSender, REMINDER_MAX, SMS_EVENTS, SMS_TEMPLATES, type Channel, type Company, type NoticeKind, type NoticeTo, type Profile, type Shipment, type SmsAuto } from "@/lib/domain";
 
 /** The signed-in staff member and their company. */
 async function caller() {
@@ -80,6 +80,7 @@ export async function saveSmsAuto(auto: SmsAuto): Promise<{ ok?: string; error?:
     const clean: SmsAuto = {};
     for (const e of SMS_EVENTS) clean[e.key] = !!auto[e.key] as never;
     clean.reminder_days = Math.max(0, Math.min(14, Math.round(Number(auto.reminder_days) || 0)));
+    clean.reminder_max = Math.max(1, Math.min(20, Math.round(Number(auto.reminder_max) || REMINDER_MAX)));
     const ch: Record<string, Channel> = {};
     for (const t of SMS_TEMPLATES) { const v = auto.channels?.[t.key]; if (v === "wa" || v === "both") ch[t.key] = v; }
     if (Object.keys(ch).length) clean.channels = ch;

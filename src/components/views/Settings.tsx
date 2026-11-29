@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useStore } from "../store";
 import { RegionOptions } from "../RegionOptions";
-import { FEATURES, REGIONS, ROLES, isAir, regionsFor, terms, officesOf, fmtDay, regShort, tzs, type Trip, type Profile, type Role, type Vehicle, type OfficeInfo, SMS_EVENTS, message, smsParts, prettyPhone, fmtDate, type SmsAuto, cleanSender, SMS_TEMPLATES, SMS_BLANKS, unknownBlanks, type Company, type NoticeKind, type NoticeTo, type Shipment, msgKey, type Channel } from "@/lib/domain";
+import { FEATURES, REGIONS, ROLES, isAir, regionsFor, terms, officesOf, fmtDay, regShort, tzs, type Trip, type Profile, type Role, type Vehicle, type OfficeInfo, SMS_EVENTS, REMINDER_MAX, message, smsParts, prettyPhone, fmtDate, type SmsAuto, cleanSender, SMS_TEMPLATES, SMS_BLANKS, unknownBlanks, type Company, type NoticeKind, type NoticeTo, type Shipment, msgKey, type Channel } from "@/lib/domain";
 import { createStaff, setStaffActive, setStaffPassword, setStaffRole } from "@/app/app/actions";
 import { requestSender, saveSmsAuto, smsOverview } from "@/app/app/sms-actions";
 import { ACTIVE_DAYS, dayLabel, monthLabel, monthOf, planLabel, type Subscription } from "@/lib/billing";
@@ -452,7 +452,10 @@ function SmsSettings({ sub }: { sub?: Subscription | null }) {
             <span><b>Reminder → receiver</b><span className="sub">Goods not collected and not paid: remind every
               <select value={auto.reminder_days || 3} disabled={!admin || !ready || !auto.reminder_days} onClick={(x) => x.preventDefault()} onChange={(x) => setAuto({ ...auto, reminder_days: Number(x.target.value) })} style={{ width: "auto", display: "inline-block", margin: "0 6px", height: 30, padding: "0 6px" }}>
                 {[1, 2, 3, 5, 7].map((d) => <option key={d} value={d}>{d}</option>)}</select>
-              day{(auto.reminder_days || 3) === 1 ? "" : "s"} (sent in the morning)</span></span>
+              day{(auto.reminder_days || 3) === 1 ? "" : "s"}, at most
+              <select value={auto.reminder_max || REMINDER_MAX} disabled={!admin || !ready || !auto.reminder_days} onClick={(x) => x.preventDefault()} onChange={(x) => setAuto({ ...auto, reminder_max: Number(x.target.value) })} style={{ width: "auto", display: "inline-block", margin: "0 6px", height: 30, padding: "0 6px" }} aria-label="Most reminders per consignment">
+                {[1, 2, 3, 5, 8, 10].map((d) => <option key={d} value={d}>{d}</option>)}</select>
+              time{(auto.reminder_max || REMINDER_MAX) === 1 ? "" : "s"} per consignment (sent in the morning). Staff can stop reminders for one consignment from its page.</span></span>
             {!!auto.reminder_days && data?.wa?.includes("reminder_receiver") && <ChannelPick k="reminder_receiver" auto={auto} setAuto={setAuto} disabled={!admin || !ready} />}
           </label>
         </div>

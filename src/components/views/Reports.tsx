@@ -411,6 +411,13 @@ function Overview({ S, range }: { S: Shipment[]; range: [string, string] }) {
   const tDest = taken.filter((p) => p.where === "dest").reduce((a, p) => a + p.amount, 0);
   const tOther = taken.filter((p) => p.where === "other").reduce((a, p) => a + p.amount, 0);
   const tAll = tOrigin + tDest + tOther;
+  // Payment reminders: money paid after Shehena reminded the customer.
+  const firstRem = (x: Shipment) => (x.notices || []).filter((n) => n.kind === "reminder").map((n) => n.at).sort()[0];
+  const afterRem = taken.filter((p) => { const f = firstRem(p.s); return f && p.at >= f; });
+  const remShips = new Set(afterRem.map((p) => p.s.id));
+  const remTzs = afterRem.reduce((a, p) => a + p.amount, 0);
+  const remSent = shipments.reduce((a, x) => a + (x.notices || []).filter((n) => n.kind === "reminder" && inDays(n.at, range[0], range[1])).length, 0);
+  const remWaiting = shipments.filter((x) => x.status === "arrived" && x.pay === "unpaid" && firstRem(x));
   const byOffice = Object.entries(taken.reduce<Record<string, { o: number; on: number; d: number; dn: number; x: number; xn: number }>>((m, p) => {
     const r = (m[p.station] ||= { o: 0, on: 0, d: 0, dn: 0, x: 0, xn: 0 });
     if (p.where === "origin") { r.o += p.amount; r.on++; } else if (p.where === "dest") { r.d += p.amount; r.dn++; } else { r.x += p.amount; r.xn++; }
@@ -437,6 +444,18 @@ function Overview({ S, range }: { S: Shipment[]; range: [string, string] }) {
         <div className="stat"><div className="lbl">Delivered</div><div className="v">{S.filter((s) => s.status === "collected").length}</div><div className="s">of these consignments</div></div>
         <div className="stat"><div className="lbl">Awaiting pickup</div><div className="v">{shipments.filter((s) => s.status === "arrived").length}</div><div className="s">at destinations now</div></div>
       </div>
+      {(remSent > 0 || afterRem.length > 0) && (
+        <div className="panel rem-report" style={{ marginTop: 16 }}>
+          <div className="ph"><div><h2>🔔 Payment reminders</h2><div className="sub">Shehena reminded customers whose goods were waiting unpaid. Money paid after the first reminder.</div></div>
+            {afterRem.length > 0 && <XL onClick={() => downloadCsv(`Shehena-paid-after-reminder-${range[0]}-${range[1]}`, ["Paid on", "Waybill", "Receiver", "Phone", "Route", "First reminder", "Reminders", "TZS"],
+              afterRem.map((p) => [fmtDate(p.at), p.s.no, p.s.r_name, p.s.r_phone, `${regShort(p.s.origin)} → ${regShort(p.s.dest)}`, fmtDate(firstRem(p.s)), (p.s.notices || []).filter((n) => n.kind === "reminder").length, p.amount]))} />}</div>
+          <div className="where-split">
+            <div className="ws-o"><span>Collected after a reminder</span><b>TZS {tzs(remTzs)}</b><small>{remShips.size} consignment{remShips.size === 1 ? "" : "s"} paid</small></div>
+            <div className="ws-d"><span>Reminders sent</span><b>{remSent.toLocaleString("en-US")}</b><small>in this period</small></div>
+            <div className="ws-x"><span>Still waiting, reminded</span><b>TZS {tzs(remWaiting.reduce((a, x) => a + balanceOf(x), 0))}</b><small>{remWaiting.length} consignment{remWaiting.length === 1 ? "" : "s"} unpaid</small></div>
+          </div>
+        </div>
+      )}
       <div className="panel" style={{ marginTop: 16 }}>
         <div className="ph"><div><h2>Where the money was taken</h2><div className="sub">Payments made in the period, by the office that took them. Origin = the office that received the goods; destination = where they are collected.</div></div>
           {taken.length > 0 && <XL onClick={() => downloadCsv(`Shehena-payments-by-office-${range[0]}-${range[1]}`, ["Paid on", "Waybill", "Sender", "Receiver", "Route", "Office", "Origin / destination", "Method", "TZS", "Taken by"],
