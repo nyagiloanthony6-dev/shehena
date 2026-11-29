@@ -920,3 +920,24 @@ export async function deleteMyTemplate(id: string): Promise<Result> {
     return { ok: "Template deleted." };
   } catch (e) { return fail(e); }
 }
+
+/** Change a prospect's details (name, company, phone, route, trucks, how we met, notes). */
+export async function updateLead(id: number, l: NewLead): Promise<Result> {
+  try {
+    const by = await owner();
+    const x = cleanLead(l);
+    if (!x.name && !x.company) return { error: "Enter the person's name or the company." };
+    const ph = intlPhone(x.phone);
+    if (!/^255[67]\d{8}$/.test(ph)) return { error: "Enter a valid mobile number, e.g. 0713 123 105." };
+    const admin = supabaseAdmin();
+    const { data: have } = await admin.from("leads").select("id, name, company, phone");
+    const dup = (have || []).find((h) => h.id !== id && intlPhone(h.phone) === ph);
+    if (dup) return { error: `This number already belongs to another prospect: ${dup.company || dup.name}.` };
+    const { status: _s, ...rest } = x; void _s;
+    const { error } = await admin.from("leads").update({ ...rest, name: x.name || x.company, phone: "0" + ph.slice(3) }).eq("id", id);
+    if (error) return { error: "Could not save the changes." };
+    await audit(by, "lead.edit", null, { lead: id, company: x.company });
+    revalidatePath("/owner");
+    return { ok: `${x.company || x.name} updated.` };
+  } catch (e) { return fail(e); }
+}

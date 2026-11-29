@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, updateLead, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<Status, string> = { trial: "Trial", active: "Active",
 const ACTIONS: Record<string, string> = {
   "company.create": "Created company", "company.status": "Changed status", "company.notes": "Updated notes", "company.delete": "Deleted a company",
   "staff.password_reset": "Reset a password", "signup.open": "Opened self sign-up", "signup.close": "Closed self sign-up",
-  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a prospect", "lead.add": "Added a prospect", "lead.import": "Imported prospects", "lead.notes": "Updated prospect notes", campaign: "Sent marketing SMS", mk_template: "Changed a message template", campaign_cancel: "Stopped marketing SMS", sms_optout: "Changed the SMS opt-out list",
+  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a prospect", "lead.add": "Added a prospect", "lead.edit": "Edited a prospect", "lead.import": "Imported prospects", "lead.notes": "Updated prospect notes", campaign: "Sent marketing SMS", mk_template: "Changed a message template", campaign_cancel: "Stopped marketing SMS", sms_optout: "Changed the SMS opt-out list",
   "billing.payment": "Recorded a payment", "billing.payment_removed": "Removed a payment", "billing.account": "Changed billing details",
   "billing.auto": "Switched to automatic status", "billing.bands": "Changed price bands", "billing.pricing": "Changed the price per truck", "billing.settings": "Changed billing settings",
   "agent.create": "Added a salesperson", "agent.update": "Updated a salesperson", "agent.assign": "Changed a client's salesperson",
@@ -771,6 +771,26 @@ function AddProspect({ agents, busy, run }: { agents: Agent[]; busy: boolean; ru
     </div>
   );
 }
+/** Edit a registered prospect's details. */
+function EditProspect({ l, agents, busy, run, close }: { l: Lead; agents: Agent[]; busy: boolean; run: Run; close: () => void }) {
+  const [f, setF] = useState({ name: l.name || "", company: l.company || "", phone: l.phone || "", region: l.region || "", trucks: l.trucks || "", notes: l.notes || "", source: l.source || "visit" });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const base: [string, string][] = [...LEAD_SOURCES, ...agents.filter((a) => a.active).map((a): [string, string] => [a.ref_code, `Salesperson: ${a.name}`])];
+  const sources: [string, string][] = base.some(([k]) => k === f.source) || !f.source ? base : [[f.source, f.source], ...base];
+  return (
+    <form className="addp-form" style={{ marginTop: 8 }} noValidate onSubmit={(e) => { e.preventDefault(); run(() => updateLead(l.id, f), close); }}>
+      <label>Company<input value={f.company} onChange={set("company")} autoFocus /></label>
+      <label>Contact person<input value={f.name} onChange={set("name")} /></label>
+      <label>Mobile number<input value={f.phone} onChange={set("phone")} inputMode="tel" /></label>
+      <label>Route / region<input value={f.region} onChange={set("region")} /></label>
+      <label>Trucks<input value={f.trucks} onChange={set("trucks")} inputMode="numeric" /></label>
+      <label>How we met<select value={f.source} onChange={set("source")}>{sources.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      <label className="wide">Notes<textarea rows={2} value={f.notes} onChange={set("notes")} /></label>
+      <div className="actions wide"><button className="btn primary" type="submit" disabled={busy}>Save changes</button><button type="button" className="btn" onClick={close}>Cancel</button></div>
+    </form>
+  );
+}
+
 /** Notes on a prospect: shown, and editable. */
 function LeadNotes({ l, busy, run }: { l: Lead; busy: boolean; run: Run }) {
   const [edit, setEdit] = useState(false);
@@ -792,6 +812,7 @@ function Leads({ leads, agents, siteUrl, busy, run }: {
   const [ref, setRef] = useState("whatsapp");
   const [show, setShow] = useState<"open" | "all">("open");
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   const slug = ref.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-|-$/g, "");
   const link = `${siteUrl.replace(/\/$/, "")}/${slug ? `?ref=${slug}` : ""}`;
   const sources = Object.entries(leads.reduce<Record<string, { n: number; won: number }>>((a, l) => {
@@ -817,11 +838,12 @@ function Leads({ leads, agents, siteUrl, busy, run }: {
               <b>{l.name}</b>{l.company && <> · {l.company}</>}
               <div className="sub"><span className="mono">{l.phone}</span>{l.email && <> · {l.email}</>}{l.region && <> · {l.region}</>}{l.trucks && <> · {l.trucks} trucks</>}</div>
               {l.message && <div className="sub" style={{ marginTop: 3 }}>&ldquo;{l.message}&rdquo;</div>}
-              <LeadNotes l={l} busy={busy} run={run} />
+              {editing === l.id ? <EditProspect l={l} agents={agents} busy={busy} run={run} close={() => setEditing(null)} /> : <LeadNotes l={l} busy={busy} run={run} />}
               <div className="sub" style={{ marginTop: 3 }}>{fmtDate(l.created_at)} · from <b>{l.source || "direct"}</b>{(() => { const a = agents.find((x) => x.ref_code === (l.source || "").toLowerCase()); return a ? <> · salesperson <b>{a.name}</b></> : null; })()}</div>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 6, alignItems: "end" }}>
               <div className="actions" style={{ margin: 0 }}>
+                <button className="btn sm" onClick={() => setEditing(editing === l.id ? null : l.id)}>{editing === l.id ? "Close" : "Edit"}</button>
                 <a className="btn sm" href={`tel:+${intl(l.phone)}`}>Call</a>
                 <a className="btn wa sm" href={`https://wa.me/${intl(l.phone)}?text=${encodeURIComponent(`Habari ${l.name}, asante kwa kuomba maonyesho ya Shehena. Ni lini tunaweza kukutembelea au kukupigia?`)}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>
               </div>
