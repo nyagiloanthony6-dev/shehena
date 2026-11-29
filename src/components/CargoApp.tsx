@@ -211,10 +211,10 @@ function Shell({ isOwner, announcement, status, sub }: { isOwner: boolean; annou
             )}
             {sub ? (view !== "set" && <SubscriptionNotice sub={sub} onDetails={st.can("settings") ? () => { setSettingsTab("subscription"); go("set"); } : undefined} />) : (
               <>
-                {status === "overdue" && st.can("settings") && (
+                {status === "overdue" && (st.me.role === "admin" || st.me.role === "ceo") && (
                   <div className="notice warn" role="status"><span><b>Your Shehena subscription is overdue.</b> Please pay Serengeti Labs to avoid interruption.</span></div>
                 )}
-                {status === "trial" && st.can("settings") && (
+                {status === "trial" && (st.me.role === "admin" || st.me.role === "ceo") && (
                   <div className="notice" role="status"><span><b>You&apos;re on a free trial of Shehena.</b> Contact Serengeti Labs to activate your account.</span></div>
                 )}
               </>
