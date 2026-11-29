@@ -8,8 +8,15 @@ export const tzHour = (d = new Date()) => (d.getUTCHours() + 3) % 24;
 export const inSendingHours = (d = new Date()) => process.env.MK_ANY_HOUR === "1" || (tzHour(d) >= QUIET.from && tzHour(d) < QUIET.to);
 
 /** Fill the blanks for one person. */
-export const fillCampaign = (body: string, v: { name?: string; company?: string }) =>
-  body.replace(/\{name\}/g, (v.name || "").trim().split(/\s+/)[0] || "Ndugu").replace(/\{company\}/g, (v.company || "").trim() || "kampuni yako").replace(/[ \t]{2,}/g, " ").trim();
+/** {name} = the full name as saved, {first} = first word only, {company} = company name. */
+export const fillCampaign = (body: string, v: { name?: string; company?: string }) => {
+  const full = (v.name || "").trim().replace(/\s+/g, " ");
+  return body
+    .replace(/\{name\}/g, full || "Ndugu")
+    .replace(/\{first\}/g, full.split(" ")[0] || "Ndugu")
+    .replace(/\{company\}/g, (v.company || "").trim() || "kampuni yako")
+    .replace(/[ \t]{2,}/g, " ").trim();
+};
 
 /**
  * Send the next pending messages of a campaign until the time budget runs out.

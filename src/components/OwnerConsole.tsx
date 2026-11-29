@@ -1337,9 +1337,9 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
               <button key={k} role="tab" aria-selected={kind === k} className={kind === k ? "on" : ""} onClick={() => { setKind(k); setCheck(null); }}><b>{l}</b><span>{n} {n === 1 ? "person" : "people"}</span></button>))}
           </div>
           {kind === "clients" && <><div className="chips">{CL_STATUS.map(([k, l]) => <button key={k} className={`chip${cl.includes(k) ? " on" : ""}`} onClick={() => toggle(cl, setCl, k)}>{l}</button>)}</div>
-            <p className="note">Goes to each client company&apos;s phone number (set on the client). {"{name}"} = their Admin&apos;s first name, {"{company}"} = company name.</p></>}
+            <p className="note">Goes to each client company&apos;s phone number (set on the client). {"{name}"} = their Admin&apos;s full name, {"{first}"} = first name only, {"{company}"} = company name.</p></>}
           {kind === "prospects" && <><div className="chips">{PR_STATUS.map(([k, l]) => <button key={k} className={`chip${pr.includes(k) ? " on" : ""}`} onClick={() => toggle(pr, setPr, k)}>{l}</button>)}</div>
-            <p className="note">From <b>Demo requests</b> and your sales team&apos;s leads, by stage.</p></>}
+            <p className="note">From your <b>Prospects</b>, by stage. {"{name}"} = contact name as saved (e.g. “Neema Transporter”), {"{first}"} = first word only, {"{company}"} = company.</p></>}
           {kind === "paste" && <><textarea rows={6} value={paste} onChange={(e) => { setPaste(e.target.value); setCheck(null); }} placeholder={"One person per line: phone, name, company\n0713 123 105, Juma, G2K Transporter\n0754 998 877, Neema"} className="mk-paste" />
             <p className="note">Only people who gave you their number for business. Duplicates and opted-out numbers are removed.</p></>}
         </div>
@@ -1353,7 +1353,7 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
             </select></div>
           <textarea rows={5} className="mk-body" value={body} onChange={(e) => { setBody(e.target.value); setCheck(null); }} placeholder="Habari {name}, …" />
           <div className="mk-meter"><span>{body.trim().length} characters · <b>{parts || 0} SMS</b> each{parts > 1 ? " (keep under 160 for 1 SMS)" : ""}</span>
-            <span><button className="linkbtn" onClick={() => setBody((b) => b + "{name}")}>+ {"{name}"}</button> <button className="linkbtn" onClick={() => setBody((b) => b + "{company}")}>+ {"{company}"}</button></span></div>
+            <span title="{name} = full name as saved · {first} = first word only · {company} = company"><button className="linkbtn" onClick={() => setBody((b) => b + "{name}")}>+ {"{name}"}</button> <button className="linkbtn" onClick={() => setBody((b) => b + "{first}")}>+ {"{first}"}</button> <button className="linkbtn" onClick={() => setBody((b) => b + "{company}")}>+ {"{company}"}</button></span></div>
           {mk?.templates !== null && <div className="mk-save">
             {!saving
               ? <><button className="linkbtn" disabled={body.trim().length < 10} onClick={() => setSaving(true)}>💾 {tplId ? "Save changes to my template" : "Save as my template"}</button>

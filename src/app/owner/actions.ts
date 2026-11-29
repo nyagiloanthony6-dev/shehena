@@ -790,7 +790,7 @@ export async function testCampaign(phone: string, body: string): Promise<Result>
     if (!/^255[67]\d{8}$/.test(p)) return { error: "Enter a Tanzanian mobile number." };
     const { fillCampaign } = await import("@/lib/campaigns");
     const { platformSms } = await import("@/lib/sms-server");
-    const r = await platformSms(p, fillCampaign(body, { name: "Tonny", company: "Serengeti Labs" }), `mk-test-${Date.now()}`);
+    const r = await platformSms(p, fillCampaign(body, { name: "Tonny Nyagilo", company: "Serengeti Labs" }), `mk-test-${Date.now()}`);
     return r.ok ? { ok: `Test sent to ${phone} (${r.parts} SMS).` } : { error: `Not sent: ${r.error}` };
   } catch (e) { return fail(e); }
 }
