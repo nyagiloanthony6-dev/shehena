@@ -882,3 +882,41 @@ export async function saveLeadNotes(id: number, notes: string): Promise<Result> 
     return { ok: "Notes saved." };
   } catch (e) { return fail(e); }
 }
+
+/* ---------------- Your own message templates (Messages page) ---------------- */
+export type MyTemplate = { id: string; label: string; text: string };
+async function myTemplates(): Promise<MyTemplate[] | null> {
+  const { data, error } = await supabaseAdmin().from("platform_settings").select("mk_templates").eq("id", 1).maybeSingle();
+  if (error || !data || !("mk_templates" in data)) return null;
+  return Array.isArray(data.mk_templates) ? (data.mk_templates as MyTemplate[]) : [];
+}
+/** Save a template (new, or replace the one with the same id). */
+export async function saveMyTemplate(t: { id?: string; label: string; text: string }): Promise<Result> {
+  try {
+    const by = await owner();
+    const label = (t.label || "").trim().slice(0, 60), text = (t.text || "").trim().slice(0, 612);
+    if (!label) return { error: "Give the template a name." };
+    if (text.length < 10) return { error: "Write the message first." };
+    const list = await myTemplates();
+    if (list === null) return { error: "Run migration 0036_my_templates.sql in Supabase first." };
+    const id = t.id || `t${Date.now().toString(36)}`;
+    const next = list.some((x) => x.id === id) ? list.map((x) => (x.id === id ? { id, label, text } : x)) : [{ id, label, text }, ...list].slice(0, 50);
+    const { error } = await supabaseAdmin().from("platform_settings").update({ mk_templates: next }).eq("id", 1);
+    if (error) return { error: "Could not save the template." };
+    await audit(by, "mk_template", null, { label });
+    revalidatePath("/owner");
+    return { ok: `Template “${label}” saved.` };
+  } catch (e) { return fail(e); }
+}
+export async function deleteMyTemplate(id: string): Promise<Result> {
+  try {
+    const by = await owner();
+    const list = await myTemplates();
+    if (list === null) return { error: "Run migration 0036_my_templates.sql in Supabase first." };
+    const { error } = await supabaseAdmin().from("platform_settings").update({ mk_templates: list.filter((x) => x.id !== id) }).eq("id", 1);
+    if (error) return { error: "Could not delete." };
+    await audit(by, "mk_template", null, { deleted: id });
+    revalidatePath("/owner");
+    return { ok: "Template deleted." };
+  } catch (e) { return fail(e); }
+}

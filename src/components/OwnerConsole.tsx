@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -26,7 +26,7 @@ type Audit = { id: number; at: string; owner_email: string; company_id: string |
 export type Campaign = { id: string; created_at: string; created_by: string; audience: string; body: string; sender: string; scheduled_for: string | null; status: "scheduled" | "sending" | "done" | "cancelled"; recipients: number; sent: number; failed: number; parts: number; finished_at: string | null };
 export interface OwnerData {
   /** Messages page (marketing SMS); null until migration 0035 runs. */
-  mk?: { campaigns: Campaign[]; optout: { phone: string; created_at: string; note: string }[] } | null;
+  mk?: { campaigns: Campaign[]; optout: { phone: string; created_at: string; note: string }[]; templates?: { id: string; label: string; text: string }[] | null } | null;
   sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number>; wa?: { account: string; templates: Record<string, { name: string; text: string }> } | null };
   me: string; hasCompany: boolean; error: string;
   companies: Company[]; accounts: Account[]; stats: Stat[]; staff: Staff[]; audit: Audit[]; leads: Lead[]; siteUrl: string;
@@ -41,7 +41,7 @@ const STATUS_LABEL: Record<Status, string> = { trial: "Trial", active: "Active",
 const ACTIONS: Record<string, string> = {
   "company.create": "Created company", "company.status": "Changed status", "company.notes": "Updated notes", "company.delete": "Deleted a company",
   "staff.password_reset": "Reset a password", "signup.open": "Opened self sign-up", "signup.close": "Closed self sign-up",
-  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a prospect", "lead.add": "Added a prospect", "lead.import": "Imported prospects", "lead.notes": "Updated prospect notes", campaign: "Sent marketing SMS", campaign_cancel: "Stopped marketing SMS", sms_optout: "Changed the SMS opt-out list",
+  "announcement.set": "Posted announcement", "announcement.clear": "Removed announcement", "lead.status": "Updated a prospect", "lead.add": "Added a prospect", "lead.import": "Imported prospects", "lead.notes": "Updated prospect notes", campaign: "Sent marketing SMS", mk_template: "Changed a message template", campaign_cancel: "Stopped marketing SMS", sms_optout: "Changed the SMS opt-out list",
   "billing.payment": "Recorded a payment", "billing.payment_removed": "Removed a payment", "billing.account": "Changed billing details",
   "billing.auto": "Switched to automatic status", "billing.bands": "Changed price bands", "billing.pricing": "Changed the price per truck", "billing.settings": "Changed billing settings",
   "agent.create": "Added a salesperson", "agent.update": "Updated a salesperson", "agent.assign": "Changed a client's salesperson",
@@ -1249,7 +1249,12 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
   const [err, setErr] = useState("");
   const [optText, setOptText] = useState("");
   const [working, setWorking] = useState(false);
+  const [tplName, setTplName] = useState("");
+  const [tplId, setTplId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [manage, setManage] = useState(false);
   if (mk === undefined) return null;
+  const mine = mk?.templates || [];
   const toggle = (L: string[], set: (x: string[]) => void, k: string) => { set(L.includes(k) ? L.filter((x) => x !== k) : [...L, k]); setCheck(null); };
   const valid = (p?: string | null) => /^255[67]\d{8}$/.test(intlPhoneLocal(p || ""));
   const clientCount = rows.filter((r) => (!cl.length || cl.includes(r.acc.status)) && valid(r.phone)).length;
@@ -1319,13 +1324,28 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
 
         <div className="oc-card">
           <div className="oc-hd"><h2>2 · Message</h2>
-            <select className="mk-tpl" value="" onChange={(e) => { const t = MK_TEMPLATES[Number(e.target.value)]; if (t) { setBody(t.text); setCheck(null); } }} aria-label="Use a template">
+            <select className="mk-tpl" value="" onChange={(e) => { const v = e.target.value; if (v.startsWith("my:")) { const t = mine.find((x) => x.id === v.slice(3)); if (t) { setBody(t.text); setTplId(t.id); setTplName(t.label); setCheck(null); } return; } const t = MK_TEMPLATES[Number(v)]; if (t) { setBody(t.text); setTplId(null); setTplName(""); setCheck(null); } }} aria-label="Use a template">
               <option value="">Use a template…</option>
-              {["Prospects", "Clients"].map((g) => <optgroup key={g} label={g}>{MK_TEMPLATES.map((t, i) => t.group === g ? <option key={i} value={i}>{t.label}</option> : null)}</optgroup>)}
+              {mine.length > 0 && <optgroup label="My templates">{mine.map((t) => <option key={t.id} value={`my:${t.id}`}>{t.label}</option>)}</optgroup>}
+              {["Prospects", "Clients"].map((g) => <optgroup key={g} label={`Shehena · ${g}`}>{MK_TEMPLATES.map((t, i) => t.group === g ? <option key={i} value={i}>{t.label}</option> : null)}</optgroup>)}
             </select></div>
           <textarea rows={5} className="mk-body" value={body} onChange={(e) => { setBody(e.target.value); setCheck(null); }} placeholder="Habari {name}, …" />
           <div className="mk-meter"><span>{body.trim().length} characters · <b>{parts || 0} SMS</b> each{parts > 1 ? " (keep under 160 for 1 SMS)" : ""}</span>
             <span><button className="linkbtn" onClick={() => setBody((b) => b + "{name}")}>+ {"{name}"}</button> <button className="linkbtn" onClick={() => setBody((b) => b + "{company}")}>+ {"{company}"}</button></span></div>
+          {mk?.templates !== null && <div className="mk-save">
+            {!saving
+              ? <><button className="linkbtn" disabled={body.trim().length < 10} onClick={() => setSaving(true)}>💾 {tplId ? "Save changes to my template" : "Save as my template"}</button>
+                  {mine.length > 0 && <button className="linkbtn" onClick={() => setManage(!manage)}>{manage ? "Close my templates" : `My templates (${mine.length})`}</button>}</>
+              : <div className="testsms">
+                  <input value={tplName} onChange={(e) => setTplName(e.target.value)} placeholder="Template name, e.g. Christmas offer" aria-label="Template name" autoFocus />
+                  <button className="btn sm primary" disabled={busy || !tplName.trim() || body.trim().length < 10} onClick={() => run(() => saveMyTemplate({ id: tplId || undefined, label: tplName, text: body }), () => setSaving(false))}>Save</button>
+                  {tplId && <button className="btn sm" disabled={busy || !tplName.trim()} onClick={() => run(() => saveMyTemplate({ label: tplName + " (copy)", text: body }), () => { setSaving(false); setTplId(null); })}>Save as new</button>}
+                  <button className="btn sm" onClick={() => setSaving(false)}>Cancel</button>
+                </div>}
+            {manage && <ul className="oc-bundles mk-mine">{mine.map((t) => <li key={t.id}><div><b>{t.label}</b><div className="sub">{t.text}</div></div>
+              <div className="actions" style={{ margin: 0, flexWrap: "nowrap" }}><button className="btn sm" onClick={() => { setBody(t.text); setTplId(t.id); setTplName(t.label); setCheck(null); setManage(false); }}>Use</button><button className="btn sm" disabled={busy} onClick={() => run(() => deleteMyTemplate(t.id), () => { if (tplId === t.id) setTplId(null); })}>Delete</button></div></li>)}</ul>}
+          </div>}
+          {mk?.templates === null && <p className="note">Run migration 0036_my_templates.sql to save your own templates.</p>}
           {noStop && <p className="err" style={{ marginTop: 6 }}>Add “STOP kujiondoa” so prospects can opt out. <button className="linkbtn" onClick={() => setBody((b) => b.trim() + " STOP kujiondoa")}>Add it</button></p>}
           <div className="testsms" style={{ marginTop: 10 }}>
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" placeholder="Your phone" aria-label="Phone for test" />

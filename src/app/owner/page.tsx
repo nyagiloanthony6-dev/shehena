@@ -58,7 +58,7 @@ export default async function OwnerPage() {
     admin.from("campaigns").select("*").order("created_at", { ascending: false }).limit(40),
     admin.from("sms_optout").select("*").order("created_at", { ascending: false }).limit(500),
   ]);
-  const mk = mkC.error ? null : { campaigns: mkC.data || [], optout: mkO.data || [] };
+  const mk = mkC.error ? null : { campaigns: mkC.data || [], optout: mkO.data || [], templates: settings.data && "mk_templates" in settings.data && Array.isArray(settings.data.mk_templates) ? settings.data.mk_templates : null };
   const sentMonth: Record<string, number> = {};
   for (const x of smsSent as { company_id: string; parts: number }[]) sentMonth[x.company_id] = (sentMonth[x.company_id] || 0) + Number(x.parts || 1);
   const smsKeys = await admin.from("sms_client_logins").select("company_id").then((r) => (r.error ? null : (r.data || []).map((x) => x.company_id as string)), () => null);

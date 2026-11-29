@@ -1102,3 +1102,5 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .addp-form input,.addp-form select,.addp-form textarea{font:inherit;font-size:14px;font-weight:400;color:var(--fg);padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
 .addp-form .wide{grid-column:1/-1}.addp-form .actions{margin:0;align-items:center}
 @media (max-width:900px){.addp-form{grid-template-columns:1fr}}
+.mk-save{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px}.mk-save .testsms{flex:1;min-width:260px}.mk-mine{width:100%;margin-top:4px}.mk-mine .sub{white-space:normal;max-width:560px}
+.linkbtn:disabled{opacity:.45;cursor:default;text-decoration:none}
