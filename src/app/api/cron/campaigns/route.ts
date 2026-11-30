@@ -8,7 +8,9 @@ export const maxDuration = 60;
 /** Every 15 minutes: send scheduled marketing SMS that are due (only 08:00–19:00 Tanzania time). */
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || req.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
+  // 503 tells the owner the schedule can't run because CRON_SECRET is missing in Vercel.
+  if (!secret) return NextResponse.json({ error: "CRON_SECRET is not set in Vercel" }, { status: 503 });
+  if (req.headers.get("authorization") !== `Bearer ${secret}`) return NextResponse.json({ error: "unauthorised" }, { status: 401 });
   if (!inSendingHours()) return NextResponse.json({ ok: true, skipped: "outside sending hours" });
   const admin = supabaseAdmin();
   const now = new Date().toISOString();

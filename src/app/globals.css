@@ -1104,3 +1104,4 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 @media (max-width:900px){.addp-form{grid-template-columns:1fr}}
 .mk-save{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-top:8px}.mk-save .testsms{flex:1;min-width:260px}.mk-mine{width:100%;margin-top:4px}.mk-mine .sub{white-space:normal;max-width:560px}
 .linkbtn:disabled{opacity:.45;cursor:default;text-decoration:none}
+.mk-detail{margin-top:8px;max-height:320px;overflow:auto;border:1px solid #EEF1F6;border-radius:10px;padding:8px 10px}.mk-detail table{width:100%;min-width:0}.mk-detail td{padding:5px 6px;border-top:1px solid #F1F3F7;font-size:13px}

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, updateLead, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, campaignDetail, updateLead, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -26,7 +26,7 @@ type Audit = { id: number; at: string; owner_email: string; company_id: string |
 export type Campaign = { id: string; created_at: string; created_by: string; audience: string; body: string; sender: string; scheduled_for: string | null; status: "scheduled" | "sending" | "done" | "cancelled"; recipients: number; sent: number; failed: number; parts: number; finished_at: string | null };
 export interface OwnerData {
   /** Messages page (marketing SMS); null until migration 0035 runs. */
-  mk?: { campaigns: Campaign[]; optout: { phone: string; created_at: string; note: string }[]; templates?: { id: string; label: string; text: string }[] | null } | null;
+  mk?: { campaigns: Campaign[]; optout: { phone: string; created_at: string; note: string }[]; templates?: { id: string; label: string; text: string }[] | null; cronReady?: boolean } | null;
   sms?: { source?: "owner" | "vercel" | null; configured: boolean; balance: number | null; error?: string; test: boolean; sender: string; keys?: string[] | null; topups?: { company_id: string; sms: number; amount: number; paid_on: string; method: string; reference: string }[]; sentMonth?: Record<string, number>; wa?: { account: string; templates: Record<string, { name: string; text: string }> } | null };
   me: string; hasCompany: boolean; error: string;
   companies: Company[]; accounts: Account[]; stats: Stat[]; staff: Staff[]; audit: Audit[]; leads: Lead[]; siteUrl: string;
@@ -1275,6 +1275,7 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
   const [tplId, setTplId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [manage, setManage] = useState(false);
+  const [detail, setDetail] = useState<{ id: string; rows: { phone: string; name: string; status: string; error: string; sent_at: string | null }[] } | null>(null);
   if (mk === undefined) return null;
   const mine = mk?.templates || [];
   const toggle = (L: string[], set: (x: string[]) => void, k: string) => { set(L.includes(k) ? L.filter((x) => x !== k) : [...L, k]); setCheck(null); };
@@ -1329,6 +1330,7 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
     <>
       <div className="oc-head"><div><h1>Messages</h1><div className="sub">Send SMS from <b>{data.sms?.sender || "SHEHENA"}</b> to your clients and prospects. Paid from your NextSMS balance ({data.sms?.balance != null ? data.sms.balance.toLocaleString("en-US") : "—"} SMS left). Sent between 08:00 and 19:00 only.</div></div></div>
       {mk === null ? <div className="oc-card"><p className="note">Run migration 0035_campaigns.sql in Supabase to turn on Messages.</p></div> : <>
+      {mk.cronReady === false && <div className="oc-card warn" style={{ marginBottom: 14 }}><b>Scheduled messages can&apos;t go out automatically yet.</b> <span className="sub">Add <span className="mono">CRON_SECRET</span> in Vercel › Settings › Environment Variables (any long random text), then redeploy. Until then, use <b>Send now</b> on a scheduled message. This also runs the morning payment reminders.</span></div>}
       <div className="mk-grid">
         <div className="oc-card">
           <div className="oc-hd"><h2>1 · Who gets it</h2></div>
@@ -1413,9 +1415,21 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
               <div className="mk-hist-h"><b>{c.audience}</b><span className={`pill ${c.status === "done" ? "acc-active" : c.status === "cancelled" ? "acc-suspended" : "acc-trial"}`}>{c.status === "done" ? "Sent" : c.status === "scheduled" ? `Scheduled ${c.scheduled_for ? fmtDate(c.scheduled_for) : ""}` : c.status === "sending" ? "Sending" : "Stopped"}</span></div>
               <p>{c.body}</p>
               <div className="sub">{fmtDate(c.created_at)} · {c.sent}/{c.recipients} sent{c.failed ? ` · ${c.failed} failed` : ""} · {c.parts} SMS</div>
-              {(c.status === "sending" || c.status === "scheduled") && <div className="actions" style={{ marginTop: 6 }}>
-                {c.status === "sending" && <button className="btn sm" disabled={working} onClick={() => resume(c.id, c.recipients)}>Continue sending</button>}
-                <button className="btn sm" disabled={busy || working} onClick={() => run(() => cancelCampaign(c.id))}>Stop</button></div>}
+              {(() => { const late = c.status === "scheduled" && c.scheduled_for && Date.now() - new Date(c.scheduled_for).getTime() > 20 * 60_000;
+                const stuck = c.status === "sending" && !working && Date.now() - new Date(c.scheduled_for || c.created_at).getTime() > 20 * 60_000;
+                return (late || stuck) ? <p className="err" style={{ margin: "6px 0 0" }}>⚠ {late ? `Was due ${fmtDate(c.scheduled_for!)} but hasn't started.` : `Stopped part-way: ${c.recipients - c.sent - c.failed} not sent yet.`} {mk?.cronReady === false ? "Automatic sending isn't switched on (CRON_SECRET missing in Vercel)." : "Press Send now."}</p> : null; })()}
+              <div className="actions" style={{ marginTop: 6 }}>
+                {(c.status === "sending" || c.status === "scheduled") && <button className="btn sm primary" disabled={working} onClick={() => resume(c.id, c.recipients)}>{c.status === "scheduled" ? "Send now" : "Continue sending"}</button>}
+                {(c.status === "sending" || c.status === "scheduled") && <button className="btn sm" disabled={busy || working} onClick={() => run(() => cancelCampaign(c.id))}>Stop</button>}
+                <button className="btn sm" onClick={async () => { if (detail?.id === c.id) return setDetail(null); const d = await campaignDetail(c.id); if (d.rows) setDetail({ id: c.id, rows: d.rows }); else if (d.error) setErr(d.error); }}>{detail?.id === c.id ? "Hide list" : "Who got it"}</button>
+              </div>
+              {detail?.id === c.id && <div className="mk-detail">
+                <div className="sub">{(["sent", "failed", "pending", "skipped"] as const).map((st) => { const n = detail.rows.filter((x) => x.status === st).length; return n ? `${n} ${st === "sent" ? "sent" : st === "failed" ? "failed" : st === "pending" ? "waiting" : "not sent"}` : null; }).filter(Boolean).join(" · ")}</div>
+                <table className="small"><tbody>{detail.rows.map((x, i) => (
+                  <tr key={i}><td className="mono">+{x.phone}</td><td>{x.name}</td>
+                    <td>{x.status === "sent" ? <span className="pill acc-active">Sent</span> : x.status === "failed" ? <span className="pill acc-suspended">Failed</span> : x.status === "pending" ? <span className="pill acc-trial">Waiting</span> : <span className="pill">{x.error === "cancelled" ? "Stopped" : "Not sent"}</span>}</td>
+                    <td className="sub">{x.status === "failed" ? x.error : x.sent_at ? fmtDate(x.sent_at) : ""}</td></tr>))}</tbody></table>
+              </div>}
             </li>))}</ul> : <p className="sub">Nothing sent yet.</p>}
         </div>
         <div className="oc-card">

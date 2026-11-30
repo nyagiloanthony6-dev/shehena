@@ -941,3 +941,13 @@ export async function updateLead(id: number, l: NewLead): Promise<Result> {
     return { ok: `${x.company || x.name} updated.` };
   } catch (e) { return fail(e); }
 }
+
+/** Who got a campaign's SMS, and why some didn't. */
+export async function campaignDetail(id: string): Promise<Result & { rows?: { phone: string; name: string; status: string; error: string; sent_at: string | null }[] }> {
+  try {
+    await owner();
+    const { data, error } = await supabaseAdmin().from("campaign_messages").select("phone, name, status, error, sent_at").eq("campaign_id", id).order("id").limit(2000);
+    if (error) return { error: "Could not load the list." };
+    return { ok: "", rows: (data || []) as never };
+  } catch (e) { return fail(e); }
+}
