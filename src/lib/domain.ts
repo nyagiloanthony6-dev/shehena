@@ -359,16 +359,29 @@ export function fmtDate(iso?: string | null) {
 export const fmtDay = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "";
 
+/**
+ * Phone in international digits. Tanzanian local numbers (0712…, 712…) become 255…;
+ * numbers typed with a country code (+86…, 0086…) keep it.
+ */
 export function intlPhone(p?: string | null) {
-  let d = String(p || "").replace(/\D/g, "");
-  if (d.startsWith("0")) d = "255" + d.slice(1);
+  const raw = String(p || "").trim();
+  let d = raw.replace(/\D/g, "");
+  if (raw.startsWith("+")) return d;
+  if (d.startsWith("00")) return d.slice(2);
+  if (d.startsWith("0") && d.length === 10) d = "255" + d.slice(1);
   else if (d.length === 9) d = "255" + d;
   return d;
 }
+/** A Tanzanian mobile number (can get SMS). */
 export const validPhone = (p: string) => /^255[67]\d{8}$/.test(intlPhone(p));
+/** Any phone number, Tanzanian or foreign (e.g. a Chinese +86 number): 8 to 15 digits. */
+export const validAnyPhone = (p: string) => validPhone(p) || /^[1-9]\d{7,14}$/.test(intlPhone(p));
 export function prettyPhone(p?: string | null) {
   const d = intlPhone(p);
-  return d.length === 12 ? `+${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 9)} ${d.slice(9)}` : String(p || "");
+  if (d.length === 12 && d.startsWith("255")) return `+${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 9)} ${d.slice(9)}`;
+  if (d.length === 13 && d.startsWith("86")) return `+86 ${d.slice(2, 5)} ${d.slice(5, 9)} ${d.slice(9)}`;
+  if (/^\+|^00/.test(String(p || "").trim()) && d.length >= 8) return `+${d}`;
+  return String(p || "");
 }
 export function ymd() {
   const t = new Date();

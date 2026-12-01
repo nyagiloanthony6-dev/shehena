@@ -6,7 +6,7 @@ import { RegionOptions } from "../RegionOptions";
 import { useStore } from "../store";
 import { useUi } from "../CargoApp";
 import { FoundPicker, Slip, smsAfter } from "../parts";
-import { METHODS, REGIONS, INTL, canRecordFound, chargeableKg, isAir, kgFmt, terms, volumeKg, type Pay, fmtDate, intlPhone, regShort, tzs, validPhone, ymd, type Item, type Shipment, type EditEntry, officesOf, isPart, customerRows, prettyPhone, fmtDay, type SmsAuto } from "@/lib/domain";
+import { METHODS, REGIONS, INTL, canRecordFound, chargeableKg, isAir, kgFmt, terms, volumeKg, type Pay, fmtDate, intlPhone, regShort, tzs, validPhone, validAnyPhone, ymd, type Item, type Shipment, type EditEntry, officesOf, isPart, customerRows, prettyPhone, fmtDay, type SmsAuto } from "@/lib/domain";
 
 type Line = { name: string; pkgs: string; kg: string; unit: string; charge: string; l: string; w: string; h: string; rate: string };
 const blankLine = (rate = ""): Line => ({ name: "", pkgs: "1", kg: "", unit: "", charge: "", l: "", w: "", h: "", rate });
@@ -177,7 +177,9 @@ export default function Receive() {
     const miss: string[] = [];
     // Names are optional (they can be added later by editing); phones are needed for notices.
     const hadSenderPhone = !editing || !!editing.s_phone;
-    if ((!found && hadSenderPhone || f.s_phone.trim()) && !validPhone(f.s_phone)) miss.push("a valid sender phone (e.g. 0712 345 678)");
+    // Air cargo: the sender is often abroad (e.g. China), so the sender phone is optional and may be foreign.
+    if (cfg.air) { if (f.s_phone.trim() && !validAnyPhone(f.s_phone)) miss.push("a valid sender phone, or leave it empty (e.g. +86 138 1234 5678 or 0712 345 678)"); }
+    else if ((!found && hadSenderPhone || f.s_phone.trim()) && !validPhone(f.s_phone)) miss.push("a valid sender phone (e.g. 0712 345 678)");
     if (!validPhone(f.r_phone)) miss.push("a valid receiver phone");
     if (items.some((i) => !i.name)) miss.push(items.length > 1 ? "a name for every item" : "item name");
     if (items.some((i) => i.pkgs < 1)) miss.push(cfg.air ? "at least 1 piece for every item" : "at least 1 package for every item");
@@ -273,7 +275,7 @@ export default function Receive() {
         <div>
           <fieldset><legend>{found ? "Sender (if known)" : "Sender (brought the goods)"}</legend>
             <div className="fields">
-              <label className="f">Phone number<input value={f.s_phone} onChange={(e) => onPhone("s_phone", e.target.value)} inputMode="tel" placeholder="0712 345 678" /></label>
+              <label className="f">Phone number{cfg.air && <small> optional · any country</small>}<input value={f.s_phone} onChange={(e) => onPhone("s_phone", e.target.value)} inputMode="tel" placeholder={cfg.air ? "+86 138 1234 5678 or 0712 345 678" : "0712 345 678"} /></label>
               <label className="f">Customer name <small>optional</small><input value={f.s_name} onChange={(e) => onName("s_name", e.target.value)} autoComplete="off" list="cu-picks" placeholder="Type to find a saved customer" /></label>
             </div>
             <datalist id="cu-picks">{[...picks.keys()].map((k) => <option key={k} value={k} />)}</datalist>
