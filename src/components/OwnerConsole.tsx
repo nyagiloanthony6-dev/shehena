@@ -49,6 +49,13 @@ const ACTIONS: Record<string, string> = {
   "agent.payout": "Paid a salesperson", "agent.payout_removed": "Removed a payout",
 };
 const LOW_SMS = 100;
+/** Plain words for a request that failed before reaching the server code. */
+const actionError = (e: unknown) => {
+  const m = String((e as Error)?.message || e || "");
+  return /unexpected response|server action|failed to fetch|network|load failed/i.test(m)
+    ? "Shehena was just updated, or the connection dropped. Reload the page (F5) and try again."
+    : m || "Something went wrong. Try again.";
+};
 const daysAgo = (iso?: string | null) => (iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 864e5) : null);
 const ago = (iso?: string | null) => { const d = daysAgo(iso); return d === null ? "—" : d < 1 ? "Today" : d === 1 ? "Yesterday" : `${d} days ago`; };
 function tempPassword() {
@@ -161,7 +168,9 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
   const [menu, setMenu] = useState(false);
 
   const run = (fn: () => Promise<{ ok?: string; error?: string }>, after?: () => void) => start(async () => {
-    const r = await fn();
+    // A failed request (e.g. Shehena was updated while this page was open) shows a message instead of breaking the page.
+    let r: { ok?: string; error?: string };
+    try { r = await fn(); } catch (e) { r = { error: actionError(e) }; }
     setToast(r.error ? { m: r.error, e: true } : { m: r.ok || "Done" });
     setTimeout(() => setToast(null), r.error ? 5000 : 3000);
     if (!r.error) { after?.(); router.refresh(); }
@@ -1293,7 +1302,8 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
 
   const doCheck = async () => {
     setErr(""); setWorking(true);
-    const r = await previewCampaign(audience, body);
+    let r: Awaited<ReturnType<typeof previewCampaign>>;
+    try { r = await previewCampaign(audience, body); } catch (e) { setWorking(false); return setErr(actionError(e)); }
     setWorking(false);
     if (r.error) return setErr(r.error);
     setCheck({ count: r.count || 0, optedOut: r.optedOut || 0, invalid: r.invalid || 0, sms: r.sms || 0, sample: r.sample || "" });
@@ -1301,13 +1311,15 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
   const doSend = async () => {
     setErr(""); setWorking(true);
     const atIso = when === "later" && at ? new Date(at + ":00+03:00").toISOString() : undefined;
-    const c = await createCampaign(audience, body, label, atIso);
+    let c: Awaited<ReturnType<typeof createCampaign>>;
+    try { c = await createCampaign(audience, body, label, atIso); } catch (e) { setWorking(false); return setErr(actionError(e)); }
     if (c.error || !c.id) { setWorking(false); return setErr(c.error || "Not sent."); }
     if (atIso) { setWorking(false); setCheck(null); run(async () => ({ ok: c.ok })); return; }
     let p = { id: c.id, sent: 0, failed: 0, total: c.count || 0, done: false };
     setProg(p);
     for (let i = 0; i < 400 && !p.done; i++) {
-      const b = await sendCampaignBatch(c.id);
+      let b: Awaited<ReturnType<typeof sendCampaignBatch>>;
+      try { b = await sendCampaignBatch(c.id); } catch (e) { setErr(actionError(e) + " Then press Continue sending."); break; }
       if (b.error) { setErr(b.error); break; }
       p = { ...p, sent: b.sent || 0, failed: b.failed || 0, done: !!b.done };
       setProg(p);
@@ -1319,7 +1331,7 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
     setWorking(true);
     let p = { id, sent: 0, failed: 0, total, done: false };
     setProg(p);
-    for (let i = 0; i < 400 && !p.done; i++) { const b = await sendCampaignBatch(id); if (b.error) { setErr(b.error); break; } p = { ...p, sent: b.sent || 0, failed: b.failed || 0, done: !!b.done }; setProg(p); }
+    for (let i = 0; i < 400 && !p.done; i++) { let b: Awaited<ReturnType<typeof sendCampaignBatch>>; try { b = await sendCampaignBatch(id); } catch (e) { setErr(actionError(e) + " Then press Continue sending."); break; } if (b.error) { setErr(b.error); break; } p = { ...p, sent: b.sent || 0, failed: b.failed || 0, done: !!b.done }; setProg(p); }
     setWorking(false);
     run(async () => ({ ok: p.done ? `Done: ${p.sent} sent.` : "Paused." }));
   };
@@ -1421,7 +1433,7 @@ function MessagesPage({ data, rows, busy, run }: { data: OwnerData; rows: Row[];
               <div className="actions" style={{ marginTop: 6 }}>
                 {(c.status === "sending" || c.status === "scheduled") && <button className="btn sm primary" disabled={working} onClick={() => resume(c.id, c.recipients)}>{c.status === "scheduled" ? "Send now" : "Continue sending"}</button>}
                 {(c.status === "sending" || c.status === "scheduled") && <button className="btn sm" disabled={busy || working} onClick={() => run(() => cancelCampaign(c.id))}>Stop</button>}
-                <button className="btn sm" onClick={async () => { if (detail?.id === c.id) return setDetail(null); const d = await campaignDetail(c.id); if (d.rows) setDetail({ id: c.id, rows: d.rows }); else if (d.error) setErr(d.error); }}>{detail?.id === c.id ? "Hide list" : "Who got it"}</button>
+                <button className="btn sm" onClick={async () => { if (detail?.id === c.id) return setDetail(null); const d = await campaignDetail(c.id).catch((e) => ({ error: actionError(e), rows: undefined })); if (d.rows) setDetail({ id: c.id, rows: d.rows }); else if (d.error) setErr(d.error); }}>{detail?.id === c.id ? "Hide list" : "Who got it"}</button>
               </div>
               {detail?.id === c.id && <div className="mk-detail">
                 <div className="sub">{(["sent", "failed", "pending", "skipped"] as const).map((st) => { const n = detail.rows.filter((x) => x.status === st).length; return n ? `${n} ${st === "sent" ? "sent" : st === "failed" ? "failed" : st === "pending" ? "waiting" : "not sent"}` : null; }).filter(Boolean).join(" · ")}</div>

@@ -763,7 +763,7 @@ export async function sendCampaignBatch(id: string): Promise<Result & { done?: b
   try {
     await owner();
     const { runCampaign } = await import("@/lib/campaigns");
-    const r = await runCampaign(id, 20_000);
+    const r = await runCampaign(id, 8_000);
     if ("error" in r && r.error) return { error: r.error as string };
     if (r.done) revalidatePath("/owner");
     return { ok: r.done ? `Done: ${r.sent} sent${r.failed ? `, ${r.failed} failed` : ""}.` : "", ...r };

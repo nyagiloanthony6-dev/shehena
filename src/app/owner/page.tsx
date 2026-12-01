@@ -10,6 +10,7 @@ import AuthShell from "@/components/AuthShell";
 import OwnerConsole, { type OwnerData } from "@/components/OwnerConsole";
 import { signOut } from "../login/actions";
 
+export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Owner console · Shehena" };
 
