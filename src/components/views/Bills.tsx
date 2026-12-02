@@ -144,6 +144,7 @@ export function AccountSheet({ id }: { id: string }) {
   const [edit, setEdit] = useState(false);
   const [ef, setEf] = useState({ name: a?.name || "", phone: a?.phone || "", notes: a?.notes || "", station: a?.station || "" });
   const [undo, setUndo] = useState<string | null>(null);
+  const [justPaid, setJustPaid] = useState<string | null>(null);
   if (!a) return <div className="sheet-h"><p className="sub">This account no longer exists.</p><button className="btn sm" onClick={ui.close}>Close</button></div>;
   const m = x.inMonth(month);
   const billedM = m.ships.reduce((s, z) => s + Number(z.charge || 0), 0);
@@ -162,7 +163,7 @@ export function AccountSheet({ id }: { id: string }) {
     if (!(amount > 0)) return toast("Enter the amount received.", true);
     if (!pay.paid_on) return toast("Enter the date paid.", true);
     const p = await insert<BillPayment>("bill_payments", { account_id: id, amount, paid_on: pay.paid_on, method: pay.method, reference: pay.reference.trim(), note: pay.note.trim(), recorded_by: me.full_name });
-    if (p) { toast(`Payment of TZS ${tzs(amount)} recorded for ${a!.name}.`); setPay({ ...pay, amount: "", reference: "", note: "" }); }
+    if (p) { toast(`Payment of TZS ${tzs(amount)} recorded for ${a!.name}. Give the customer the receipt below.`); setPay({ ...pay, amount: "", reference: "", note: "" }); setJustPaid((p as BillPayment).id); }
   }
 
   return (
@@ -219,14 +220,21 @@ export function AccountSheet({ id }: { id: string }) {
       )}
 
       <div className="card"><h3>Payments · {x.pays.length}</h3>
-        {[...x.pays].reverse().map((p) => (
-          <div className="lrow" key={p.id} style={{ flexWrap: "wrap" }}>
-            <div><b className="num">TZS {tzs(p.amount)}</b><div className="sub">{fmtDate(p.paid_on + "T12:00:00").slice(0, 11)}{p.method && ` · ${p.method}`}{p.reference && ` · ${p.reference}`}{p.note && ` · ${p.note}`}{p.recorded_by && ` · by ${p.recorded_by}`}</div></div>
+        {[...x.pays].reverse().map((p) => {
+          const rc = payReceipt(a, p, x, company);
+          return (
+          <div className={`lrow${justPaid === p.id ? " just-paid" : ""}`} key={p.id} style={{ flexWrap: "wrap" }}>
+            <div><b className="num">TZS {tzs(p.amount)}</b> <span className="sub mono">{rc.no}</span><div className="sub">{fmtDate(p.paid_on + "T12:00:00").slice(0, 11)}{p.method && ` · ${p.method}`}{p.reference && ` · ${p.reference}`}{p.note && ` · ${p.note}`}{p.recorded_by && ` · by ${p.recorded_by}`} · balance after TZS {tzs(rc.after)}</div></div>
+            <div className="actions" style={{ margin: 0 }}>
+              <button className="btn sm primary" onClick={() => downloadPayReceipt(a, p, rc, company)}>Receipt (PDF)</button>
+              {a.phone && <a className="btn wa sm" href={`https://wa.me/${intlPhone(a.phone)}?text=${encodeURIComponent(rc.text)}`} target="_blank" rel="noopener noreferrer">WhatsApp</a>}
+              {a.phone && <a className="btn sm" href={`sms:+${intlPhone(a.phone)}?body=${encodeURIComponent(rc.text)}`}>SMS</a>}
+            </div>
             {can("delete") && (undo === p.id
               ? <div className="confirm">Remove this payment? <button className="btn sm danger" onClick={async () => { setUndo(null); if (await remove("bill_payments", p.id)) toast("Payment removed"); }}>Remove</button><button className="btn sm" onClick={() => setUndo(null)}>Keep</button></div>
               : <button className="btn sm" onClick={() => setUndo(p.id)}>Remove</button>)}
-          </div>
-        ))}
+          </div>);
+        })}
         {!x.pays.length && <p className="sub">No payments yet.</p>}
       </div>
 
@@ -292,4 +300,53 @@ async function downloadStatement(a: BillAccount, month: string, company: { name:
   if (company.payment_instructions?.trim()) { y += 10; doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.text(doc.splitTextToSize(`How to pay: ${company.payment_instructions.trim()}`, R - L), L, y); }
   doc.setFontSize(8.5); doc.setTextColor(120, 128, 140); doc.text("Shehena · Developed by Serengeti Labs", L, 288);
   doc.save(`Statement-${a.name.replace(/[^a-z0-9]+/gi, "-")}-${month}.pdf`);
+}
+
+type Co = { name: string; branch: string; phone: string; message_lang?: string | null };
+/** Receipt for one bill payment: number, balance before and after, and a text version for WhatsApp/SMS. */
+function payReceipt(a: BillAccount, p: BillPayment, x: ReturnType<typeof useAccount>, company: Co) {
+  const order = (q: BillPayment) => q.paid_on + (q.created_at || "");
+  const billedTo = x.ships.filter((s) => s.received_at.slice(0, 10) <= p.paid_on).reduce((n, s) => n + Number(s.charge || 0), 0);
+  const paidBefore = x.pays.filter((q) => q.id !== p.id && order(q) < order(p)).reduce((n, q) => n + Number(q.amount || 0), 0);
+  const before = billedTo - paidBefore, after = before - Number(p.amount);
+  const no = `BR-${p.paid_on.slice(2).replace(/-/g, "")}-${p.id.slice(0, 4).toUpperCase()}`;
+  const sw = company.message_lang !== "en";
+  const day = fmtDate(p.paid_on + "T12:00:00").slice(0, 11);
+  const text = sw
+    ? `RISITI YA MALIPO ${no}\n${company.name}\nTumepokea TZS ${tzs(p.amount)} kutoka ${a.name} tarehe ${day}${p.method ? `, kwa ${p.method}` : ""}${p.reference ? ` (${p.reference})` : ""}.\nDeni kabla: TZS ${tzs(before)}\nDeni sasa: TZS ${tzs(after)}${after < 0 ? " (umelipa zaidi)" : ""}\nAsante.`
+    : `PAYMENT RECEIPT ${no}\n${company.name}\nReceived TZS ${tzs(p.amount)} from ${a.name} on ${day}${p.method ? `, by ${p.method}` : ""}${p.reference ? ` (${p.reference})` : ""}.\nBalance before: TZS ${tzs(before)}\nBalance now: TZS ${tzs(after)}${after < 0 ? " (in credit)" : ""}\nThank you.`;
+  return { no, before, after, text };
+}
+
+/** A5 payment receipt (PDF) for a bill customer's payment. */
+async function downloadPayReceipt(a: BillAccount, p: BillPayment, rc: ReturnType<typeof payReceipt>, company: Co) {
+  const { jsPDF } = await import("jspdf");
+  const doc = new jsPDF({ unit: "mm", format: "a5" });
+  const L = 12, R = 136;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.text((company.name || "Shehena").toUpperCase(), L, 16);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(80, 88, 104);
+  doc.text([company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" · ") || " ", L, 21);
+  doc.setTextColor(20, 24, 31); doc.setFont("helvetica", "bold"); doc.setFontSize(12);
+  doc.text("PAYMENT RECEIPT", R, 16, { align: "right" });
+  doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.text(rc.no, R, 21, { align: "right" });
+  doc.setDrawColor(200, 206, 216); doc.line(L, 26, R, 26);
+  let y = 35;
+  const kv = (k: string, v: string, bold = false) => { doc.setFont("helvetica", "normal"); doc.setTextColor(90, 98, 112); doc.text(k, L, y); doc.setTextColor(20, 24, 31); doc.setFont("helvetica", bold ? "bold" : "normal"); doc.text(v, R, y, { align: "right" }); y += 7; };
+  doc.setFontSize(10);
+  kv("Received from", a.name, true);
+  if (a.phone) kv("Phone", prettyPhone(a.phone));
+  kv("Date paid", fmtDate(p.paid_on + "T12:00:00").slice(0, 11));
+  if (p.method) kv("Paid by", p.method);
+  if (p.reference) kv("Reference", p.reference);
+  if (p.note) kv("For", doc.splitTextToSize(p.note, 80)[0]);
+  y += 2; doc.setFillColor(232, 236, 242); doc.rect(L - 2, y - 5.5, R - L + 4, 10, "F");
+  doc.setFontSize(13); doc.setFont("helvetica", "bold"); doc.text("Amount received", L, y + 1); doc.text(`TZS ${tzs(p.amount)}`, R, y + 1, { align: "right" });
+  y += 13; doc.setFontSize(10);
+  kv("Balance before this payment", `TZS ${tzs(rc.before)}`);
+  kv(rc.after < 0 ? "Balance now (in credit)" : "Balance now", `TZS ${tzs(Math.abs(rc.after))}`, true);
+  y += 4;
+  if (p.recorded_by) { doc.setFontSize(9); doc.setFont("helvetica", "normal"); doc.text(`Received by: ${p.recorded_by}`, L, y); y += 6; }
+  doc.setFontSize(9); doc.setTextColor(90, 98, 112); doc.text("Monthly bill account. Thank you for your payment.", L, y + 4);
+  doc.setFontSize(8); doc.setTextColor(120, 128, 140); doc.text("Shehena · Developed by Serengeti Labs", L, 200);
+  doc.save(`Receipt-${rc.no}-${a.name.replace(/[^a-z0-9]+/gi, "-")}.pdf`);
 }
