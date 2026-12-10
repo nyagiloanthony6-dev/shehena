@@ -5,7 +5,7 @@ import { RegionOptions } from "../RegionOptions";
 import { FEATURES, REGIONS, ROLES, isAir, regionsFor, terms, officesOf, fmtDay, regShort, tzs, type Trip, type Profile, type Role, type Vehicle, type OfficeInfo, SMS_EVENTS, REMINDER_MAX, message, smsParts, prettyPhone, fmtDate, type SmsAuto, cleanSender, SMS_TEMPLATES, SMS_BLANKS, unknownBlanks, type Company, type NoticeKind, type NoticeTo, type Shipment, msgKey, type Channel } from "@/lib/domain";
 import { createStaff, setStaffActive, setStaffPassword, setStaffRole } from "@/app/app/actions";
 import { requestSender, saveSmsAuto, smsOverview } from "@/app/app/sms-actions";
-import { ACTIVE_DAYS, dayLabel, monthLabel, monthOf, planLabel, type Subscription } from "@/lib/billing";
+import { dayLabel, monthLabel, monthOf, planLabel, type Subscription } from "@/lib/billing";
 import { downloadSubscriptionReceipt } from "../billingPdf";
 
 const SUB_LABEL = { trial: "Free trial", active: "Active", overdue: "Overdue", suspended: "Suspended" } as const;
@@ -92,8 +92,8 @@ function SubscriptionCard({ sub }: { sub: Subscription }) {
         <p style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{sub.instructions || "Contact Serengeti Labs."}</p>
         <p className="note">{sub.model === "flat" ? <>You pay the same agreed fee every month, however many trucks and trips you run.</>
           : perTrip ? <>You pay for each trip started in Shehena during the calendar month, from the 1st to the last day: that month&apos;s trips × TZS {tzs(rate)}{min > 0 ? <>, at least TZS {tzs(min)}</> : null}.</>
-          : sub.model === "per_truck" ? <>You pay for each truck that made a trip in Shehena in the last {ACTIVE_DAYS} days, at your agreed price. Idle trucks aren&apos;t charged.</>
-          : <>You pay TZS {tzs(sub.truck_price)} a month for each truck that made a trip in Shehena in the last {ACTIVE_DAYS} days{sub.min_fee > 0 ? <>, with a minimum of TZS {tzs(sub.min_fee)}</> : null}. Idle trucks aren&apos;t charged.</>}</p>
+          : sub.model === "per_truck" ? <>You pay for each truck that made a trip in Shehena in the calendar month (1st to last day), at your agreed price. Idle trucks aren&apos;t charged.</>
+          : <>You pay TZS {tzs(sub.truck_price)} a month for each truck that made a trip in Shehena in the calendar month (1st to last day){sub.min_fee > 0 ? <>, with a minimum of TZS {tzs(sub.min_fee)}</> : null}. Idle trucks aren&apos;t charged.</>}</p>
         {sub.payments.length > 0 && (
           <div className="ledger" style={{ marginTop: 10 }}><table className="small" style={{ minWidth: 0 }}>
             <thead><tr><th>Paid</th><th>Period</th><th className="r">TZS</th><th /></tr></thead>

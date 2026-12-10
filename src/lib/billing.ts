@@ -46,7 +46,7 @@ export const periodEnd = (from: string, months: number) => addDays(addMonths(fro
 export const dayLabel = (s?: string | null) => s ? D(s).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }) : "—";
 
 // ---- price per active truck
-/** A truck is active if it was loaded for a trip in Shehena in the last ACTIVE_DAYS days. */
+/** A truck is active if it was loaded for a trip in Shehena this calendar month (1st to the last day). ACTIVE_DAYS is kept for older notes. */
 export const ACTIVE_DAYS = 30;
 /** "T 123 ABC", "t123abc" and "T-123-ABC" are the same truck. */
 export const normPlate = (p: string) => (p || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -60,7 +60,7 @@ export const PRICE_MODELS: Record<PriceModel, string> = {
   list: "Standard price list", per_truck: "Own price per active truck", per_trip: "Price per trip", flat: "Flat monthly fee",
 };
 export type ClientPrice = Pick<BillingAccount, "custom_fee"> & { price_model?: PriceModel | null; price_rate?: number | null; price_min?: number | null };
-/** Last ACTIVE_DAYS days of use: distinct trucks and number of trips. */
+/** This calendar month's use: distinct trucks and number of trips. */
 export type Usage = { trucks: number; trips: number; /** e.g. "November so far" — per-trip clients are counted by calendar month */ tripsWhen?: string };
 
 /** "2026-11" for a timestamp, in Tanzania time. */

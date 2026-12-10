@@ -9,7 +9,7 @@ import {
 } from "@/app/owner/actions";
 import {
   AGENT_DEFAULTS, KIND_LABEL, refSlug, type Agent, type Commission, type Payout,
-  ACTIVE_DAYS, PAY_METHODS, PRICE_MODELS, monthStart, perTripFee, dayLabel, feeFor, feeWorking, listFee, periodEnd, planLabel, priceLabel, priceOf, statusFor, today, addDays, type PriceModel,
+  PAY_METHODS, PRICE_MODELS, monthStart, perTripFee, dayLabel, feeFor, feeWorking, listFee, periodEnd, planLabel, priceLabel, priceOf, statusFor, today, addDays, type PriceModel,
   type BillingPayment, type BillingSettings,
 } from "@/lib/billing";
 import { downloadAgentStatement, downloadSubscriptionReceipt } from "./billingPdf";
@@ -183,7 +183,7 @@ export default function OwnerConsole({ data }: { data: OwnerData }) {
     const st = data.stats.find((s) => s.company_id === c.id) || { company_id: c.id, staff: people.length, active_staff: 0, vehicles: 0, trips_month: 0, ship_month: 0, billed_month: 0, paid_month: 0, ship_total: 0, last_activity: c.created_at };
     const { due, suspend_on } = statusFor(acc, data.settings);
     const plates = data.active[c.id] || [];
-    // Per-trip clients are billed by calendar month (this month so far); others on the last 30 days.
+    // Trucks and trips are counted by calendar month (this month so far).
     const byMonth = data.monthTrips?.[c.id] || {};
     const perTrip = priceOf(acc).model === "per_trip";
     const use = perTrip
@@ -701,7 +701,7 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
           <dt>Billed</dt><dd className="num">TZS {tzs(r.st.billed_month)}</dd>
           <dt>Collected</dt><dd className="num">TZS {tzs(r.st.paid_month)}</dd>
           <dt>Trips</dt><dd className="num">{r.st.trips_month}</dd>
-          <dt>Trucks used</dt><dd className="num">{r.bill.trucks} <span className="sub">made a trip in the last {ACTIVE_DAYS} days, incl. hired</span></dd>
+          <dt>Trucks used</dt><dd className="num">{r.bill.trucks} <span className="sub">made a trip in {mName(monthKey(0))} (from the 1st), incl. hired</span></dd>
           <dt>Trucks saved</dt><dd className="num">{r.st.vehicles} <span className="sub">in their Vehicles list</span></dd>
           <dt>Last activity</dt><dd>{ago(r.st.last_activity)}</dd>
           <dt>Joined</dt><dd>{fmtDate(r.created_at)}</dd>
@@ -907,7 +907,7 @@ function Billing({ r, agents, settings, busy, run }: { r: Row; agents: Agent[]; 
   const [edit, setEdit] = useState(false);
   const cur = priceOf(a);
   const [f, setF] = useState({ model: cur.model, rate: cur.model === "list" ? "" : String(cur.rate || ""), min: cur.min ? String(cur.min) : "", trial_ends: a.trial_ends || "", paid_until: a.paid_until || "" });
-  // What the fee would be with the pricing being edited, using this client's last 30 days.
+  // What the fee would be with the pricing being edited, using this client's use this month.
   const draft = { custom_fee: null, price_model: f.model, price_rate: num(f.rate) || 0, price_min: num(f.min) || 0 };
   const mk = monthKey(0);
   const use = f.model === "per_trip"
@@ -922,7 +922,7 @@ function Billing({ r, agents, settings, busy, run }: { r: Row; agents: Agent[]; 
   return (
     <div className="card"><h3>Subscription</h3>
       <dl className="kv">
-        <dt>Active trucks</dt><dd>{r.bill.trucks} <span className="sub">in the last {ACTIVE_DAYS} days{r.bill.plates.length ? `: ${r.bill.plates.join(", ")}` : ""}</span></dd>
+        <dt>Active trucks</dt><dd>{r.bill.trucks} <span className="sub">in {mName(monthKey(0))} so far{r.bill.plates.length ? `: ${r.bill.plates.join(", ")}` : ""}</span></dd>
         <dt>Trips</dt><dd>{mName(monthKey(0))}: <b>{r.bill.byMonth[monthKey(0)] || 0}</b> so far <span className="sub">· {mName(monthKey(-1))}: {r.bill.byMonth[monthKey(-1)] || 0}</span></dd>
         <dt>Pricing</dt><dd>{r.bill.price}</dd>
         <dt>Monthly fee</dt><dd className="num"><b>TZS {tzs(r.bill.fee)}</b> <span className="sub">· {r.bill.working}{r.bill.model !== "list" ? ` (price list would be ${tzs(listFee(settings, r.bill.trucks))})` : ""}</span></dd>
@@ -1003,7 +1003,7 @@ function Billing({ r, agents, settings, busy, run }: { r: Row; agents: Agent[]; 
             {(f.model === "per_trip" || f.model === "per_truck") && <label className="f">Minimum a month <small>optional</small>
               <input inputMode="numeric" value={f.min} onChange={(e) => setF({ ...f, min: e.target.value })} placeholder="0" /></label>}
           </div>
-          <p className="note" style={{ margin: "6px 0 10px" }}>{f.model === "per_trip" ? <>Counted by calendar month (1st to last day). {mName(mk)} so far: {use.trips} trip{use.trips === 1 ? "" : "s"}: </> : <>With the last {ACTIVE_DAYS} days ({use.trucks} truck{use.trucks === 1 ? "" : "s"}): </>}<b>TZS {tzs(feeFor(draft, settings, use))} a month</b> · {feeWorking(settings, use, draft)}. Applies to the next payment you record.</p>
+          <p className="note" style={{ margin: "6px 0 10px" }}>{f.model === "per_trip" ? <>Counted by calendar month (1st to last day). {mName(mk)} so far: {use.trips} trip{use.trips === 1 ? "" : "s"}: </> : <>With {mName(mk)} so far ({use.trucks} truck{use.trucks === 1 ? "" : "s"}): </>}<b>TZS {tzs(feeFor(draft, settings, use))} a month</b> · {feeWorking(settings, use, draft)}. Applies to the next payment you record.</p>
           <div className="fields">
             <label className="f">Trial ends<input type="date" value={f.trial_ends} onChange={(e) => setF({ ...f, trial_ends: e.target.value })} /></label>
             <label className="f">Paid until <small>correct by hand</small><input type="date" value={f.paid_until} onChange={(e) => setF({ ...f, paid_until: e.target.value })} /></label>
@@ -1470,7 +1470,7 @@ function Pricing({ settings, rows, busy, run }: { settings: OwnerData["settings"
     <div className="rgrid" style={{ gridTemplateColumns: "minmax(0,1.2fr) minmax(0,1fr)", marginTop: 16 }}>
       <form className="panel" noValidate onSubmit={(e) => { e.preventDefault(); run(() => savePricing(draft)); }}>
         <h2>Price per truck</h2>
-        <p className="sub" style={{ marginTop: 4 }}>Clients pay for each truck that made a trip in Shehena in the last {ACTIVE_DAYS} days: every plate loaded, saved under Vehicles or hired for one trip. Never less than the minimum. Changes apply to the next payment you record.</p>
+        <p className="sub" style={{ marginTop: 4 }}>Clients pay for each truck that made a trip in Shehena in the calendar month (1st to last day): every plate loaded, saved under Vehicles or hired for one trip. Never less than the minimum. Changes apply to the next payment you record.</p>
         <div className="fields" style={{ marginTop: 8 }}>
           <label className="f">Price per active truck (TZS a month)<input inputMode="numeric" value={p.truck_price} onChange={(e) => setP({ ...p, truck_price: e.target.value })} aria-label="Price per truck" /></label>
           <label className="f">Minimum monthly fee (TZS)<input inputMode="numeric" value={p.min_fee} onChange={(e) => setP({ ...p, min_fee: e.target.value })} aria-label="Minimum monthly fee" /></label>

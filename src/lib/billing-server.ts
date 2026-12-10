@@ -2,7 +2,7 @@ import { allRows } from "./all-rows";
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
-  ACTIVE_DAYS, BILLING_DEFAULTS, daysBetween, feeFor, feeWorking, monthLabel, monthOf, normPlate, planLabel, priceLabel, priceOf, statusFor, today,
+  BILLING_DEFAULTS, daysBetween, feeFor, feeWorking, monthLabel, monthOf, normPlate, planLabel, priceLabel, priceOf, statusFor, today,
   type BillingAccount, type BillingSettings, type ClientPrice, type Subscription,
 } from "./billing";
 
@@ -14,7 +14,7 @@ export async function billingSettings(): Promise<BillingSettings> {
 }
 
 /**
- * Trucks each company used in the last ACTIVE_DAYS days: every distinct plate loaded for a trip,
+ * Trucks each company used this calendar month: every distinct plate loaded for a trip,
  * whether saved under Vehicles or hired for one trip. Returns company id → plates.
  */
 export async function activeTrucks(companyId?: string): Promise<Record<string, string[]>> {
@@ -22,9 +22,10 @@ export async function activeTrucks(companyId?: string): Promise<Record<string, s
   return Object.fromEntries(Object.entries(use).map(([c, u]) => [c, u.plates]));
 }
 
-/** Each company's use in the last ACTIVE_DAYS days: the trucks (plates) and the number of trips. */
+/** Each company's use this calendar month (1st to today, Tanzania time): the trucks (plates) and the number of trips. */
 export async function usage(companyId?: string): Promise<Record<string, { plates: string[]; trips: number }>> {
-  const since = new Date(Date.now() - ACTIVE_DAYS * 864e5).toISOString();
+  const now = new Date(Date.now() + 3 * 3600e3);
+  const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1) - 3 * 3600e3).toISOString();
   const { data } = await allRows<{ company_id: string; plate: string }>((a, b) => {
     let q = supabaseAdmin().from("trips").select("company_id, plate, id").gte("created_at", since);
     if (companyId) q = q.eq("company_id", companyId);
@@ -95,7 +96,7 @@ export async function subscriptionFor(companyId: string): Promise<Subscription |
     if (!acc) return null;
     const a = acc as BillingAccount & ClientPrice;
     const plates = use[companyId]?.plates || [];
-    // Per-trip clients pay for the calendar month's trips; others use the last ACTIVE_DAYS days.
+    // Trucks and trips are counted by calendar month (1st to today).
     const perTrip = priceOf(acc as ClientPrice).model === "per_trip";
     const thisMonth = monthOf(new Date().toISOString());
     const trucks = plates.length, trips = perTrip ? (byMonth[companyId]?.[thisMonth] || 0) : (use[companyId]?.trips || 0);
