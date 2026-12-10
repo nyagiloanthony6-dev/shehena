@@ -951,3 +951,27 @@ export async function campaignDetail(id: string): Promise<Result & { rows?: { ph
     return { ok: "", rows: (data || []) as never };
   } catch (e) { return fail(e); }
 }
+
+/* ---------------- A client's month-by-month summary ---------------- */
+export type MonthRow = { month: string; consignments: number; billed: number; collected: number; trips: number; trucks: number };
+/** Each calendar month (Tanzania time) since the client joined: consignments, billed, collected, trips, trucks used. */
+export async function clientMonths(company_id: string): Promise<Result & { months?: MonthRow[] }> {
+  try {
+    await owner();
+    const { monthOf, normPlate } = await import("@/lib/billing");
+    const admin = supabaseAdmin();
+    const [{ data: ships }, { data: trips }] = await Promise.all([
+      allRows<{ received_at: string; charge: number; pay: string; paid_at: string | null }>((a, b) => admin.from("shipments").select("id, received_at, charge, pay, paid_at").eq("company_id", company_id).order("id").range(a, b)),
+      allRows<{ created_at: string; plate: string }>((a, b) => admin.from("trips").select("id, created_at, plate").eq("company_id", company_id).order("id").range(a, b)),
+    ]);
+    const m: Record<string, MonthRow & { plates: Set<string> }> = {};
+    const row = (k: string) => (m[k] ||= { month: k, consignments: 0, billed: 0, collected: 0, trips: 0, trucks: 0, plates: new Set() });
+    for (const s of ships) {
+      const r = row(monthOf(s.received_at)); r.consignments++; r.billed += Number(s.charge || 0);
+      if (s.pay === "paid" && s.paid_at) row(monthOf(s.paid_at)).collected += Number(s.charge || 0);
+    }
+    for (const t of trips) { const r = row(monthOf(t.created_at)); r.trips++; const p = normPlate(t.plate); if (p) r.plates.add(p); }
+    const months = Object.values(m).map(({ plates, ...r }) => ({ ...r, trucks: plates.size })).sort((a, b) => b.month.localeCompare(a.month));
+    return { ok: "", months };
+  } catch (e) { return fail(e); }
+}

@@ -4,7 +4,7 @@ import { useRouter } from "next/navigation";
 import { Mark, Wordmark } from "./Icon";
 import {
   addAgentLine, assignAgent, deleteAgentLine, deletePayout, recordPayout, saveAgent,
-  addSmsBundle, setSmsSender, campaignDetail, updateLead, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
+  addSmsBundle, setSmsSender, clientMonths, campaignDetail, updateLead, saveMyTemplate, deleteMyTemplate, addLead, importLeads, saveLeadNotes, previewCampaign, createCampaign, sendCampaignBatch, cancelCampaign, testCampaign, addOptouts, removeOptout, saveWhatsApp, setClientWaAccount, ownerTestWhatsApp, connectClientSms, disconnectClientSms, checkClientSms, saveSmsPrice, ownerTestSms, connectNextSms, disconnectNextSms, createCompany, deletePayment, recordPayment, resetStaffPassword, savePricing, saveBillingSettings, setAccountBilling, setAnnouncement,
   setAutoStatus, setCompanyNotes, setCompanyStatus, setLeadStatus, setSignupOpen, truckActivity, deleteCompany, type TruckRow,
 } from "@/app/owner/actions";
 import {
@@ -709,6 +709,7 @@ function CompanySheet({ r, agents, settings, audit, busy, run, close, smsShared,
       </div>
         </div>
       </div>}
+      {tab === "overview" && <MonthByMonth r={r} />}
       {tab === "billing" && <div className="cs-narrow"><Billing r={r} agents={agents} settings={settings} busy={busy} run={run} /></div>}
       {tab === "sms" && <div className="cs-narrow"><SmsCard r={r} busy={busy} run={run} shared={smsShared} stdPrice={settings.sms_price} keys={smsKeys} /></div>}
       {tab === "trucks" && <Trucks companyId={r.id} />}
@@ -780,6 +781,48 @@ function AddProspect({ agents, busy, run }: { agents: Agent[]; busy: boolean; ru
     </div>
   );
 }
+/** A client's summary for each calendar month: consignments, billed, collected, trips, trucks used. */
+function MonthByMonth({ r }: { r: Row }) {
+  const [rows, setRows] = useState<{ month: string; consignments: number; billed: number; collected: number; trips: number; trucks: number }[] | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    clientMonths(r.id).then((x) => { if (live) { if (x.months) setRows(x.months); else setErr(x.error || "Could not load."); } }).catch(() => live && setErr("Could not load. Reload the page."));
+    return () => { live = false; };
+  }, [r.id]);
+  const label = (k: string) => new Date(k + "-15T12:00:00Z").toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+  const now = monthKey(0);
+  const csv = () => {
+    const head = ["Month", "Consignments", "Billed (TZS)", "Collected (TZS)", "Collected %", "Trips", "Trucks used"];
+    const lines = (rows || []).map((x) => [label(x.month) + (x.month === now ? " (so far)" : ""), x.consignments, x.billed, x.collected, x.billed ? Math.round((x.collected / x.billed) * 100) + "%" : "", x.trips, x.trucks]);
+    const text = [head, ...lines].map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/csv" })); a.download = `Shehena-${r.name.replace(/[^a-z0-9]+/gi, "-")}-months.csv`; a.click();
+  };
+  return (
+    <div className="card" style={{ marginTop: 14 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}><h3 style={{ margin: 0 }}>Month by month</h3>{rows && rows.length > 0 && <button className="btn sm" onClick={csv}>Download (Excel)</button>}</div>
+      {err ? <p className="err">{err}</p> : !rows ? <p className="sub">Loading…</p> : !rows.length ? <p className="sub">No activity yet.</p> : (
+        <div className="ledger" style={{ border: 0, marginTop: 8 }}><table className="small">
+          <thead><tr><th>Month</th><th className="r">Consignments</th><th className="r">Billed</th><th className="r">Collected</th><th className="r">Trips</th><th className="r">Trucks used</th></tr></thead>
+          <tbody>{rows.map((x) => (
+            <tr key={x.month}><td><b>{label(x.month)}</b>{x.month === now && <div className="sub">so far</div>}</td>
+              <td className="r num">{x.consignments.toLocaleString("en-US")}</td>
+              <td className="r num">{tzs(x.billed)}</td>
+              <td className="r num">{tzs(x.collected)}{x.billed > 0 && <div className="sub">{Math.round((x.collected / x.billed) * 100)}%</div>}</td>
+              <td className="r num">{x.trips}</td>
+              <td className="r num">{x.trucks}</td></tr>))}
+          </tbody>
+          {rows.length > 1 && <tfoot><tr><td><b>Total</b></td>
+            <td className="r num"><b>{rows.reduce((a, x) => a + x.consignments, 0).toLocaleString("en-US")}</b></td>
+            <td className="r num"><b>{tzs(rows.reduce((a, x) => a + x.billed, 0))}</b></td>
+            <td className="r num"><b>{tzs(rows.reduce((a, x) => a + x.collected, 0))}</b></td>
+            <td className="r num"><b>{rows.reduce((a, x) => a + x.trips, 0)}</b></td><td></td></tr></tfoot>}
+        </table></div>)}
+      <p className="note">Calendar months, 1st to last day. Billed = consignments received that month; collected = money marked paid that month; trucks = different plates loaded that month, incl. hired.</p>
+    </div>
+  );
+}
+
 /** Edit a registered prospect's details. */
 function EditProspect({ l, agents, busy, run, close }: { l: Lead; agents: Agent[]; busy: boolean; run: Run; close: () => void }) {
   const [f, setF] = useState({ name: l.name || "", company: l.company || "", phone: l.phone || "", region: l.region || "", trucks: l.trucks || "", notes: l.notes || "", source: l.source || "visit" });
