@@ -182,8 +182,9 @@ export async function downloadReceipt(s: Shipment, company: Company, account?: s
 /** The 80 mm receipt as a PDF document (first page), so stickers can be added after it. */
 export async function receiptDoc(s: Shipment, company: Company, account?: string) {
   const { jsPDF } = await import("jspdf");
-  const doc = new jsPDF({ unit: "mm", format: [80, 186 + (officeLine(company, s.dest) ? 12 : 0) + Math.max(0, itemsOf(s).length - 1) * 6] });
+  const doc = new jsPDF({ unit: "mm", format: [80, 186 + (company.logo ? 20 : 0) + (officeLine(company, s.dest) ? 12 : 0) + Math.max(0, itemsOf(s).length - 1) * 6] });
   let y = 10;
+  { const { pdfLogo } = await import("@/lib/logo"); const lg = await pdfLogo(doc, company.logo, 6, 5, 68, 16, "center"); if (lg.h) y = 5 + lg.h + 6; }
   const L = 6, W = 68;
   const line = (t: string, sz = 9, b = false) => {
     doc.setFont("helvetica", b ? "bold" : "normal"); doc.setFontSize(sz);

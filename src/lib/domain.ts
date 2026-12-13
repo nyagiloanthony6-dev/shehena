@@ -10,6 +10,8 @@ export type NoticeTo = "sender" | "receiver";
 export interface Company {
   id: string;
   name: string;
+  /** logo picture (data URL), printed on receipts; after migration 0037 */
+  logo?: string | null;
   branch: string;
   phone: string;
   default_origin: string;

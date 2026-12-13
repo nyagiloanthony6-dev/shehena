@@ -264,15 +264,17 @@ export function AccountSheet({ id }: { id: string }) {
 }
 
 /** A4 statement for one month: brought forward, goods, payments, balance. */
-async function downloadStatement(a: BillAccount, month: string, company: { name: string; branch: string; phone: string; payment_instructions?: string },
+async function downloadStatement(a: BillAccount, month: string, company: { name: string; branch: string; phone: string; payment_instructions?: string; logo?: string | null },
   x: ReturnType<typeof useAccount>, opening: number, closing: number) {
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a4" });
   const L = 16, R = 194;
   const m = x.inMonth(month);
-  doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text((company.name || "Shehena").toUpperCase(), L, 18);
+  const lg = await (await import("@/lib/logo")).pdfLogo(doc, company.logo, L, 8, 34, 15);
+  const NX = lg.w ? L + lg.w + 4 : L;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text((company.name || "Shehena").toUpperCase(), NX, 18);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9.5); doc.setTextColor(80, 88, 104);
-  doc.text([company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" · ") || " ", L, 24);
+  doc.text([company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" · ") || " ", NX, 24);
   doc.setTextColor(20, 24, 31); doc.setFont("helvetica", "bold"); doc.setFontSize(12);
   doc.text("STATEMENT OF ACCOUNT", R, 18, { align: "right" });
   doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text(monthName(month), R, 24, { align: "right" });
@@ -302,7 +304,7 @@ async function downloadStatement(a: BillAccount, month: string, company: { name:
   doc.save(`Statement-${a.name.replace(/[^a-z0-9]+/gi, "-")}-${month}.pdf`);
 }
 
-type Co = { name: string; branch: string; phone: string; message_lang?: string | null };
+type Co = { name: string; branch: string; phone: string; message_lang?: string | null; logo?: string | null };
 /** Receipt for one bill payment: number, balance before and after, and a text version for WhatsApp/SMS. */
 function payReceipt(a: BillAccount, p: BillPayment, x: ReturnType<typeof useAccount>, company: Co) {
   const order = (q: BillPayment) => q.paid_on + (q.created_at || "");
@@ -323,9 +325,11 @@ async function downloadPayReceipt(a: BillAccount, p: BillPayment, rc: ReturnType
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ unit: "mm", format: "a5" });
   const L = 12, R = 136;
-  doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.text((company.name || "Shehena").toUpperCase(), L, 16);
+  const lg = await (await import("@/lib/logo")).pdfLogo(doc, company.logo, L, 7, 26, 13);
+  const NX = lg.w ? L + lg.w + 3 : L;
+  doc.setFont("helvetica", "bold"); doc.setFontSize(14); doc.text((company.name || "Shehena").toUpperCase(), NX, 16);
   doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(80, 88, 104);
-  doc.text([company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" · ") || " ", L, 21);
+  doc.text([company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" · ") || " ", NX, 21);
   doc.setTextColor(20, 24, 31); doc.setFont("helvetica", "bold"); doc.setFontSize(12);
   doc.text("PAYMENT RECEIPT", R, 16, { align: "right" });
   doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.text(rc.no, R, 21, { align: "right" });

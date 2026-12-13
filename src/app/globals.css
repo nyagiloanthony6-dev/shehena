@@ -1106,3 +1106,6 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .linkbtn:disabled{opacity:.45;cursor:default;text-decoration:none}
 .mk-detail{margin-top:8px;max-height:320px;overflow:auto;border:1px solid #EEF1F6;border-radius:10px;padding:8px 10px}.mk-detail table{width:100%;min-width:0}.mk-detail td{padding:5px 6px;border-top:1px solid #F1F3F7;font-size:13px}
 .lrow.just-paid{background:#F0FAF3;border-radius:10px;box-shadow:inset 3px 0 0 var(--good)}
+.logo-pick{display:flex;gap:14px;align-items:center;margin:4px 0 14px}
+.logo-box{width:150px;height:64px;flex:none;border:1px dashed var(--line);border-radius:12px;display:grid;place-items:center;background:#fff;overflow:hidden}
+.logo-box.has{border-style:solid}.logo-box img{max-width:136px;max-height:52px;object-fit:contain}.logo-box span{font-size:12px;color:var(--muted)}

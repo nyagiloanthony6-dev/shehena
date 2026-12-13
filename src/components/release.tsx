@@ -119,8 +119,9 @@ export function DeliveryNoteCard({ s }: { s: Shipment }) {
 export async function downloadDeliveryNote(s: Shipment, company: Company, trip?: Trip) {
   const { jsPDF } = await import("jspdf");
   const lines = itemsOf(s);
-  const doc = new jsPDF({ unit: "mm", format: [80, 228 + Math.max(0, lines.length - 1) * 6] });
+  const doc = new jsPDF({ unit: "mm", format: [80, 228 + (company.logo ? 20 : 0) + Math.max(0, lines.length - 1) * 6] });
   let y = 10;
+  { const { pdfLogo } = await import("@/lib/logo"); const lg = await pdfLogo(doc, company.logo, 6, 5, 68, 16, "center"); if (lg.h) y = 5 + lg.h + 6; }
   const L = 6, W = 68;
   const line = (t: string, sz = 9, b = false) => { doc.setFont("helvetica", b ? "bold" : "normal"); doc.setFontSize(sz); const w = doc.splitTextToSize(String(t), W); doc.text(w, L, y); y += w.length * sz * 0.42 + 1.6; };
   const pair = (k: string, v: string) => { doc.setFontSize(8.5); doc.setFont("helvetica", "normal"); doc.text(k, L, y); const w = doc.splitTextToSize(String(v || "-"), 42); doc.setFont("helvetica", "bold"); doc.text(w, L + 26, y); y += w.length * 3.8 + 1.2; };

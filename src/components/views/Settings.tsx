@@ -187,6 +187,7 @@ function CompanyForm() {
       if (await patchCompany({ ...f, ...extra, ...airVals, name: f.name.trim(), branch: f.branch.trim(), phone: f.phone.trim(), payment_instructions: f.payment_instructions.trim() } as never)) toast("Company details saved");
     }}>
       <fieldset><legend>Company on receipts and messages</legend>
+        <LogoPicker />
         <div className="fields">
           <label className="f full">Company name<input value={f.name} onChange={(e) => set("name", e.target.value)} /></label>
           <label className="f">Branch<input value={f.branch} onChange={(e) => set("branch", e.target.value)} placeholder="e.g. Kariakoo, Dar es Salaam" /></label>
@@ -207,6 +208,39 @@ function CompanyForm() {
         <div className="actions"><button className="btn primary" type="submit">Save company details</button></div>
       </fieldset>
     </form>
+  );
+}
+
+/** The company logo, printed at the top of receipts, delivery notes and bill receipts. */
+function LogoPicker() {
+  const { company, patchCompany, toast, me } = useStore();
+  const [busy, setBusy] = useState(false);
+  const ready = "logo" in company;
+  const admin = me.role === "admin";
+  const pick = async (file?: File | null) => {
+    if (!file) return;
+    setBusy(true);
+    try {
+      const { prepareLogo } = await import("@/lib/logo");
+      const logo = await prepareLogo(file);
+      if (await patchCompany({ logo })) toast("Logo saved. It now prints on your receipts.");
+    } catch (e) { toast((e as Error).message, true); }
+    setBusy(false);
+  };
+  return (
+    <div className="logo-pick">
+      <div className={`logo-box${company.logo ? " has" : ""}`}>{company.logo ? <img src={company.logo} alt="Company logo" /> : <span>No logo</span>}</div>
+      <div>
+        <b>Logo on receipts</b>
+        <div className="sub">{!ready ? "Ask Serengeti Labs to switch on logos (update 0037)." : company.logo ? "Printed at the top of receipts, delivery notes and bill receipts." : "Upload your logo (PNG or JPG). A logo on a white or clear background prints best."}</div>
+        {ready && admin && <div className="actions" style={{ marginTop: 8 }}>
+          <label className={`btn sm${busy ? " disabled" : ""}`}>{busy ? "Saving…" : company.logo ? "Change logo" : "Upload logo"}
+            <input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={(e) => { pick(e.target.files?.[0]); e.target.value = ""; }} /></label>
+          {company.logo && <button type="button" className="btn sm" disabled={busy} onClick={async () => { if (await patchCompany({ logo: null })) toast("Logo removed."); }}>Remove</button>}
+        </div>}
+        {ready && !admin && <div className="sub">Only the Admin can change the logo.</div>}
+      </div>
+    </div>
   );
 }
 

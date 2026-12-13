@@ -101,7 +101,7 @@ const DEFAULTS = {
   customers: { name: "", notes: "" },
   expenses: { kind: "office", trip_id: null, description: "", method: "Cash", paid_to: "", reference: "", updated_at: null, updated_by: null },
   claim_payments: { method: "", reference: "" },
-  companies: { branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: { reminder_days: 3, reminder_max: 5 }, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, wa_account: null, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
+  companies: { logo: null, branch: "", phone: "", default_origin: "DAR", message_lang: "sw", payment_instructions: "", found_goods_by: "all", offices: [], office_info: {}, sms_auto: { reminder_days: 3, reminder_max: 5 }, sms_sender: null, sms_sender_request: null, sms_sender_requested_at: null, sms_templates: {}, wa_account: null, mode: "road", kg_rate: 0, vol_divisor: 6000, features: [], get account_no() { return "SH" + (10000 + (db.companies?.length || 0) + 1); } },
   profiles: { active: true, station: null },
 };
 

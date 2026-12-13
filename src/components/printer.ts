@@ -55,7 +55,8 @@ type Line =
   | { t: "rule" }
   | { t: "qr"; data: string }
   | { t: "sign"; left: string; right: string }
-  | { t: "feed"; n: number };
+  | { t: "feed"; n: number }
+  | { t: "logo"; src: string; raster?: { w: number; h: number; data: number[] } | null };
 type Slip = { lines: Line[]; label: string };
 
 const payText = (s: Shipment, account?: string) =>
@@ -65,6 +66,7 @@ function head(company: Company, title: string, no: string, office?: string | nul
   const here = (office && officeLine(company, office)) || [company.branch, company.phone ? "Tel " + company.phone : ""].filter(Boolean).join(" - ");
   const there = dest && dest !== office ? officeLine(company, dest) : "";
   return [
+    ...(company.logo ? [{ t: "logo", src: company.logo } as Line] : []),
     { t: "text", text: (company.name || "Shehena").toUpperCase(), align: "center", bold: true, size: 2 },
     // Receipt: the receiving office, then the office where the goods are collected.
     { t: "text", text: there && office ? `${regShort(office)}: ${here}` : here, align: "center" },
@@ -217,6 +219,14 @@ export function escpos(slips: Slip[], p: Pick<PrinterPrefs, "cols" | "cut">): Ui
       } else if (l.t === "rule") { text("-".repeat(W)); nl(); }
       else if (l.t === "feed") { for (let i = 0; i < l.n; i++) nl(); }
       else if (l.t === "sign") { const h = Math.floor((W - 2) / 2); text("_".repeat(h) + "  " + "_".repeat(h)); nl(); text(ascii(l.left).padEnd(h + 2).slice(0, h + 2) + ascii(l.right).slice(0, h)); nl(); }
+      else if (l.t === "logo") {
+        if (l.raster) {
+          const { w, h, data } = l.raster, wb = w / 8;
+          raw(ESC, 0x61, 1);
+          raw(GS, 0x76, 0x30, 0, wb & 0xff, wb >> 8, h & 0xff, h >> 8, ...data); // raster bit image
+          nl();
+        }
+      }
       else if (l.t === "qr") {
         const d = Array.from(ascii(l.data), (c) => c.charCodeAt(0)), n = d.length + 3;
         raw(ESC, 0x61, 1);
@@ -337,6 +347,7 @@ async function slipsHtml(slips: Slip[], cols: number) {
       else if (l.t === "rule") h.push(`<hr>`);
       else if (l.t === "feed") h.push(`<div style="height:${l.n * 4}mm"></div>`);
       else if (l.t === "sign") h.push(`<div class="sg"><span>${esc(l.left)}</span><span>${esc(l.right)}</span></div>`);
+      else if (l.t === "logo") h.push(`<div class="center"><img class="logo" src="${l.src}"></div>`);
       else if (l.t === "qr") h.push(`<div class="center"><img class="qr" src="${await QR.toDataURL(l.data, { margin: 0, width: 240, errorCorrectionLevel: "M" })}"></div>`);
     }
     parts.push(`<section>${h.join("")}</section>`);
@@ -350,7 +361,7 @@ section { padding: 2mm 0 6mm } section + section { break-before: page; page-brea
 .s2 { font-size: 16px } .s3 { font-size: 26px; line-height: 1.1 }
 .p { display: grid; grid-template-columns: ${cols <= 32 ? 17 : 22}mm 1fr; gap: 1mm } .p span:last-child { word-break: break-word }
 .i { display: grid; grid-template-columns: 1fr 9mm ${cols <= 32 ? 14 : 18}mm; gap: 1mm } .i span:not(:first-child) { text-align: right }
-hr { border: 0; border-top: 1px dashed #000; margin: 1.5mm 0 } .qr { width: ${cols <= 32 ? 24 : 30}mm; margin: 1.5mm auto; display: block }
+hr { border: 0; border-top: 1px dashed #000; margin: 1.5mm 0 } .logo { max-width: ${cols <= 32 ? 36 : 50}mm; max-height: 18mm; margin: 0 auto 1.5mm; display: block; object-fit: contain } .qr { width: ${cols <= 32 ? 24 : 30}mm; margin: 1.5mm auto; display: block }
 .sg { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm } .sg span { border-top: 1px solid #000; padding-top: 1mm; font-size: 10px }
 </style></head><body>${parts.join("")}</body></html>`;
 }
@@ -404,6 +415,12 @@ export async function printSlips(kind: PrintKind, s: Shipment, company: Company,
   const n = slips.length - (kind === "stickers" ? 0 : 1);
   const what = kind === "delivery" ? "Delivery note" : kind === "stickers" ? `${n} sticker${n === 1 ? "" : "s"}` : `Receipt${n ? ` and ${n} sticker${n === 1 ? "" : "s"}` : ""}`;
   if (p.mode === "system") { await printDialog(slips, p.cols); return `${what} sent to the print window.`; }
+  // Thermal printers get the logo as a black-and-white picture.
+  if (company.logo) {
+    const { logoRaster } = await import("@/lib/logo");
+    const r = await logoRaster(company.logo, p.cols <= 32 ? 256 : 384);
+    for (const sl of slips) for (const l of sl.lines) if (l.t === "logo") l.raster = r;
+  }
   const data = escpos(slips, p);
   if (p.mode === "bluetooth") await btWrite(data);
   else if (p.mode === "usb") await usbWrite(data);
