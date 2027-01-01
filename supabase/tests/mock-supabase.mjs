@@ -39,7 +39,7 @@ const send = (res, code, body, headers = {}) => {
 const readBody = (req) => new Promise((r) => { let d = ""; req.on("data", (c) => (d += c)); req.on("end", () => r(d ? JSON.parse(d) : {})); });
 
 const MAX_ROWS = Number(process.env.MOCK_MAX_ROWS || 1000);
-function applyFilters(rows, params) {
+function applyFilters(rows, params, noPage = false) {
   let out = rows;
   for (const [k, v] of params) {
     if (["select", "order", "limit", "offset", "columns", "on_conflict"].includes(k)) continue;
@@ -53,6 +53,7 @@ function applyFilters(rows, params) {
     const keys = order.split(",").map((o) => { const [col, dir] = o.split("."); return { col, desc: dir === "desc" }; });
     out = [...out].sort((a, b) => { for (const k of keys) { const c = String(a[k.col] ?? "").localeCompare(String(b[k.col] ?? "")); if (c) return k.desc ? -c : c; } return 0; });
   }
+  if (noPage) return out;
   // Like Supabase: at most MAX_ROWS rows per request (default 1,000), with offset paging.
   const offset = Number(params.get("offset") || 0);
   const limit = Math.min(Number(params.get("limit") || MAX_ROWS), MAX_ROWS);
@@ -183,7 +184,7 @@ http.createServer(async (req, res) => {
     const out = (rows) => single ? (rows.length === 1 ? send(res, 200, rows[0]) : send(res, 406, { message: "JSON object requested, multiple (or no) rows returned", code: "PGRST116" })) : send(res, 200, rows);
     if (req.method === "GET" || req.method === "HEAD") {
       const rows = applyFilters(visible(c, table, db[table]), url.searchParams);
-      if ((req.headers.prefer || "").includes("count=")) res.setHeader("Content-Range", `${rows.length ? "0-" + (rows.length - 1) : "*"}/${rows.length}`);
+      if ((req.headers.prefer || "").includes("count=")) { const all = applyFilters(visible(c, table, db[table]), url.searchParams, true).length; res.setHeader("Content-Range", `${rows.length ? "0-" + (rows.length - 1) : "*"}/${all}`); }
       if (req.method === "HEAD") { res.statusCode = 200; return res.end(); }
       return out(rows);
     }

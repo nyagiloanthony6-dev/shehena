@@ -50,6 +50,8 @@ interface Store {
   hasV9: boolean;
   staff: Profile[];
   ready: boolean;
+  /** older records are still arriving in the background */
+  loadingMore: boolean;
   can: (p: Perm) => boolean;
   toast: (msg: string, error?: boolean) => void;
   insert: <T extends Row>(table: Table, row: Partial<T>) => Promise<T | null>;
@@ -109,6 +111,7 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
   const [hasV9, setHasV9] = useState(false);
   const [staff, setStaff] = useState<Profile[]>([]);
   const [ready, setReady] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [toasts, setToasts] = useState<{ id: number; m: string; e?: boolean }[]>([]);
   const toastId = useRef(0);
 
@@ -134,30 +137,70 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
   }), []);
 
   /**
-   * Every row of a table, newest first. Supabase returns at most 1,000 rows per request,
-   * so rows are fetched page by page until everything has arrived.
+   * Every row of a table, newest first. Supabase returns at most 1,000 rows per request.
+   * The first page comes back on its own (so the screen can show the newest records at once);
+   * the rest are fetched several pages at a time, and onPage is told each time more arrive.
    */
-  const fetchAll = useCallback(async (table: string, col: string, asc = false) => {
-    // Works whatever the server's cap is: keep asking until a page comes back shorter than the first one.
-    const PAGE = 1000, rows: Record<string, unknown>[] = [];
-    let first = 0;
-    for (;;) {
-      const r = await sb.from(table).select("*").order(col, { ascending: asc }).order("id", { ascending: true }).range(rows.length, rows.length + PAGE - 1);
-      if (r.error) return { data: rows.length ? rows : null, error: r.error };
-      const got = (r.data || []) as Record<string, unknown>[];
-      if (!first) first = got.length;
-      rows.push(...got);
-      if (!got.length || got.length < first) return { data: rows, error: null };
+  const fetchAll = useCallback(async (table: string, col: string, asc = false, onPage?: (rows: Record<string, unknown>[], done: boolean) => void) => {
+    const q = (from: number, to: number, count = false) =>
+      sb.from(table).select("*", count ? { count: "exact" } : undefined).order(col, { ascending: asc }).order("id", { ascending: true }).range(from, to);
+    const PAGE = 1000;
+    const r0 = await q(0, PAGE - 1, true);
+    if (r0.error) { onPage?.([], true); return { data: null, error: r0.error }; }
+    let rows = (r0.data || []) as Record<string, unknown>[];
+    const size = rows.length, total = typeof r0.count === "number" ? r0.count : null;
+    if (!size || size < PAGE && total === null || (total !== null && size >= total)) { onPage?.(rows, true); return { data: rows, error: null }; }
+    onPage?.(rows, false);
+    if (total !== null) {
+      // Known size: fetch the remaining pages 4 at a time.
+      const offsets: number[] = [];
+      for (let o = size; o < total; o += size) offsets.push(o);
+      for (let i = 0; i < offsets.length; i += 4) {
+        const part = await Promise.all(offsets.slice(i, i + 4).map((o) => q(o, o + size - 1)));
+        const bad = part.find((x) => x.error);
+        if (bad) { onPage?.(rows, true); return { data: rows, error: bad.error }; }
+        rows = rows.concat(...part.map((x) => (x.data || []) as Record<string, unknown>[]));
+        onPage?.(rows, i + 4 >= offsets.length);
+      }
+    } else {
+      for (;;) {
+        const r = await q(rows.length, rows.length + size - 1);
+        if (r.error) { onPage?.(rows, true); return { data: rows, error: r.error }; }
+        const got = (r.data || []) as Record<string, unknown>[];
+        rows = rows.concat(got);
+        const done = got.length < size;
+        onPage?.(rows, done);
+        if (done) break;
+      }
     }
+    // A record added while loading can appear twice; keep one.
+    const seen = new Set<unknown>(); rows = rows.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true)));
+    return { data: rows, error: null };
   }, [sb]);
 
   const loadAll = useCallback(async () => {
+    const num = (r: Record<string, unknown>) => ({ ...r, ...(["amount", "goods_value", "compensation"].reduce((o, k) => (k in r ? { ...o, [k]: Number(r[k]) } : o), {})) });
+    const money = (rows: Record<string, unknown>[]) => rows.map((r) => ({ ...r, amount: Number(r.amount) }));
+    // Show the app as soon as the newest consignments and trucks are in; older history keeps loading behind.
+    let sFirst = false, tFirst = false;
+    const shown = () => { if (sFirst && tFirst) setReady(true); };
+    setLoadingMore(true);
     const [s, t, v, p, c] = await Promise.all([
-      fetchAll("shipments", "received_at"),
-      fetchAll("trips", "created_at"),
+      fetchAll("shipments", "received_at", false, (rows, done) => { if (rows.length || done) { setShipments(rows as unknown as Shipment[]); sFirst = true; shown(); } }),
+      fetchAll("trips", "created_at", false, (rows, done) => { if (rows.length || done) { setTrips(rows as unknown as Trip[]); tFirst = true; shown(); } }),
       sb.from("vehicles").select("*").order("plate"),
       sb.from("profiles").select("*").order("created_at"),
       sb.from("companies").select("*").eq("id", initialCompany.id).single(),
+      Promise.all(EXTRA.map((tb) => fetchAll(tb, SORT[tb], ASC.has(tb)))).then((extra) => {
+        EXTRA.forEach((tb, i) => setters[tb](((extra[i].data || []) as Record<string, unknown>[]).map(num) as unknown as Row[]));
+        setHasExtras(!extra[0].error);
+      }),
+      sb.from("trips").select("rent_cost").limit(1).then((x: { error: unknown }) => setHasV9(!x.error)),
+      fetchAll("shipment_payments", "paid_at").then((sp) => { setHasPart(!sp.error); setShipPayments(money(sp.data || []) as unknown as ShipPayment[]); }),
+      sb.from("shipments").select("runner_name").limit(1).then((x: { error: unknown }) => setHasRunners(!x.error)),
+      sb.from("runners").select("*").order("name").then((rl: { error: unknown; data: unknown[] | null }) => { setHasRunnerList(!rl.error); setRunners((rl.data || []) as Runner[]); }),
+      fetchAll("customers", "created_at").then((cu) => { setHasCustomers(!cu.error); if (!cu.error && cu.data) setCustomers(cu.data as unknown as Customer[]); }),
+      fetchAll("expenses", "spent_on").then((ex) => { setHasExpenses(!ex.error); if (!ex.error && ex.data) setExpenses(money(ex.data) as unknown as Expense[]); }),
     ]);
     if (s.error || t.error || v.error) toast("Could not load all records. Check your connection and reload.", true);
     // Keep what is on screen if a reload fails (weak signal), instead of emptying the lists.
@@ -166,27 +209,8 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
     if (!v.error && v.data) setVehicles(v.data as Vehicle[]);
     if (!p.error && p.data) setStaff(p.data as Profile[]);
     if (c.data) setCompany(c.data as Company);
-    const extra = await Promise.all(EXTRA.map((tb) => fetchAll(tb, SORT[tb], ASC.has(tb))));
-    const num = (r: Record<string, unknown>) => ({ ...r, ...(["amount", "goods_value", "compensation"].reduce((o, k) => (k in r ? { ...o, [k]: Number(r[k]) } : o), {})) });
-    EXTRA.forEach((tb, i) => setters[tb](((extra[i].data || []) as Record<string, unknown>[]).map(num) as unknown as Row[]));
-    setHasExtras(!extra[0].error);
-    const v9 = await sb.from("trips").select("rent_cost").limit(1);
-    setHasV9(!v9.error);
-    const sp = await fetchAll("shipment_payments", "paid_at");
-    setHasPart(!sp.error);
-    const rn = await sb.from("shipments").select("runner_name").limit(1);
-    setHasRunners(!rn.error);
-    const rl = await sb.from("runners").select("*").order("name");
-    setHasRunnerList(!rl.error);
-    setRunners((rl.data || []) as Runner[]);
-    const cu = await fetchAll("customers", "created_at");
-    setHasCustomers(!cu.error);
-    if (!cu.error && cu.data) setCustomers(cu.data as unknown as Customer[]);
-    const ex = await fetchAll("expenses", "spent_on");
-    setHasExpenses(!ex.error);
-    if (!ex.error && ex.data) setExpenses((ex.data as Record<string, unknown>[]).map((r) => ({ ...r, amount: Number(r.amount) })) as unknown as Expense[]);
-    setShipPayments(((sp.data || []) as Record<string, unknown>[]).map((r) => ({ ...r, amount: Number(r.amount) })) as unknown as ShipPayment[]);
     setReady(true);
+    setLoadingMore(false);
   }, [sb, initialCompany.id, toast, setters, fetchAll]);
 
   const reloadStaff = useCallback(async () => {
@@ -302,13 +326,13 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
   // Delivery people: the company switched the feature on and the database has the list (0020).
   const delivery = hasRunners && hasRunnerList && hasFeature(company, "delivery");
   const value = useMemo<Store>(() => ({
-    me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready,
+    me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore,
     can: (p) => canRole(me.role, p),
     toast, insert, patch, patchMany, remove, patchCompany, reloadStaff,
     tripById: (id) => (id ? trips.find((t) => t.id === id) : undefined),
     shipById: (id) => (id ? shipments.find((s) => s.id === id) : undefined),
     tripShips: (t) => shipments.filter((s) => s.trip_id === t.id),
-  }), [me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, toast, insert, patch, patchMany, remove, patchCompany, reloadStaff]);
+  }), [me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore, toast, insert, patch, patchMany, remove, patchCompany, reloadStaff]);
 
   return (
     <Ctx.Provider value={value}>

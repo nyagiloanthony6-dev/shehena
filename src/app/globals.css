@@ -1109,3 +1109,6 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .logo-pick{display:flex;gap:14px;align-items:center;margin:4px 0 14px}
 .logo-box{width:150px;height:64px;flex:none;border:1px dashed var(--line);border-radius:12px;display:grid;place-items:center;background:#fff;overflow:hidden}
 .logo-box.has{border-style:solid}.logo-box img{max-width:136px;max-height:52px;object-fit:contain}.logo-box span{font-size:12px;color:var(--muted)}
+.loading-more{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:8px 12px;border-radius:10px;background:#EEF3FF;color:#23409A;font-size:13.5px}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}

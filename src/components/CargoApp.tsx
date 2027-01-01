@@ -225,8 +225,9 @@ function Shell({ isOwner, announcement, status, sub }: { isOwner: boolean; annou
                 <button className="btn sm primary" onClick={() => go("set")}>Open settings</button>
               </div>
             )}
-            {!st.ready ? <div className="loading-screen" style={{ minHeight: 300 }}>Loading your records…</div> : (
+            {!st.ready ? <div className="loading-screen" style={{ minHeight: 300 }}><span className="spin" aria-hidden /> Loading your records…</div> : (
               <>
+                {st.loadingMore && <div className="loading-more" role="status"><span className="spin" aria-hidden /> Loading older records ({st.shipments.length.toLocaleString("en-US")} so far). Recent work is ready to use.</div>}
                 {view === "home" && <Overview />}
                 {view === "list" && <Consignments />}
                 {view === "customers" && <Customers />}
