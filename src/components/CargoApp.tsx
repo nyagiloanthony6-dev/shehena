@@ -227,6 +227,7 @@ function Shell({ isOwner, announcement, status, sub }: { isOwner: boolean; annou
             )}
             {!st.ready ? <div className="loading-screen" style={{ minHeight: 300 }}><span className="spin" aria-hidden /> Loading your records…</div> : (
               <>
+                {!st.loadingMore && st.loadError && <div className="loading-more warn" role="status"><span>Some older records didn&apos;t load ({st.shipments.length.toLocaleString("en-US")} shown). Recent work is fine.</span><button className="btn sm" onClick={() => st.reload()}>Try again</button></div>}
                 {st.loadingMore && <div className="loading-more" role="status"><span className="spin" aria-hidden /> Loading older records ({st.shipments.length.toLocaleString("en-US")} so far). Recent work is ready to use.</div>}
                 {view === "home" && <Overview />}
                 {view === "list" && <Consignments />}

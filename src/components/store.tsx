@@ -52,6 +52,10 @@ interface Store {
   ready: boolean;
   /** older records are still arriving in the background */
   loadingMore: boolean;
+  /** why some records didn't load (empty when all is well) */
+  loadError: string;
+  /** load everything again */
+  reload: () => Promise<void>;
   can: (p: Perm) => boolean;
   toast: (msg: string, error?: boolean) => void;
   insert: <T extends Row>(table: Table, row: Partial<T>) => Promise<T | null>;
@@ -112,6 +116,7 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
   const [staff, setStaff] = useState<Profile[]>([]);
   const [ready, setReady] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [toasts, setToasts] = useState<{ id: number; m: string; e?: boolean }[]>([]);
   const toastId = useRef(0);
 
@@ -142,8 +147,15 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
    * the rest are fetched several pages at a time, and onPage is told each time more arrive.
    */
   const fetchAll = useCallback(async (table: string, col: string, asc = false, onPage?: (rows: Record<string, unknown>[], done: boolean) => void) => {
-    const q = (from: number, to: number, count = false) =>
+    const q1 = (from: number, to: number, count = false) =>
       sb.from(table).select("*", count ? { count: "exact" } : undefined).order(col, { ascending: asc }).order("id", { ascending: true }).range(from, to);
+    // A page that fails (weak signal, busy server) is asked for again, up to 3 times, before giving up.
+    const q = async (from: number, to: number, count = false) => {
+      let r = await q1(from, to, count);
+      for (let k = 1; r.error && k <= 3; k++) { await new Promise((ok) => setTimeout(ok, 700 * k)); r = await q1(from, to, count); }
+      if (r.error) console.warn(`[Shehena] ${table} rows ${from}-${to}:`, r.error.message || r.error);
+      return r;
+    };
     const PAGE = 1000;
     const r0 = await q(0, PAGE - 1, true);
     if (r0.error) { onPage?.([], true); return { data: null, error: r0.error }; }
@@ -152,15 +164,15 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
     if (!size || size < PAGE && total === null || (total !== null && size >= total)) { onPage?.(rows, true); return { data: rows, error: null }; }
     onPage?.(rows, false);
     if (total !== null) {
-      // Known size: fetch the remaining pages 4 at a time.
+      // Known size: fetch the remaining pages 2 at a time (more can overload the database).
       const offsets: number[] = [];
       for (let o = size; o < total; o += size) offsets.push(o);
-      for (let i = 0; i < offsets.length; i += 4) {
-        const part = await Promise.all(offsets.slice(i, i + 4).map((o) => q(o, o + size - 1)));
+      for (let i = 0; i < offsets.length; i += 2) {
+        const part = await Promise.all(offsets.slice(i, i + 2).map((o) => q(o, o + size - 1)));
         const bad = part.find((x) => x.error);
         if (bad) { onPage?.(rows, true); return { data: rows, error: bad.error }; }
         rows = rows.concat(...part.map((x) => (x.data || []) as Record<string, unknown>[]));
-        onPage?.(rows, i + 4 >= offsets.length);
+        onPage?.(rows, i + 2 >= offsets.length);
       }
     } else {
       for (;;) {
@@ -202,7 +214,8 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
       fetchAll("customers", "created_at").then((cu) => { setHasCustomers(!cu.error); if (!cu.error && cu.data) setCustomers(cu.data as unknown as Customer[]); }),
       fetchAll("expenses", "spent_on").then((ex) => { setHasExpenses(!ex.error); if (!ex.error && ex.data) setExpenses(money(ex.data) as unknown as Expense[]); }),
     ]);
-    if (s.error || t.error || v.error) toast("Could not load all records. Check your connection and reload.", true);
+    // Recent work is already on screen; only say so if older records are missing, with a way to try again.
+    setLoadError(s.error || t.error || v.error ? String((s.error || t.error || v.error as { message?: string })?.message || "connection") : "");
     // Keep what is on screen if a reload fails (weak signal), instead of emptying the lists.
     if (!s.error && s.data) setShipments(s.data as unknown as Shipment[]);
     if (!t.error && t.data) setTrips(t.data as unknown as Trip[]);
@@ -326,13 +339,13 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
   // Delivery people: the company switched the feature on and the database has the list (0020).
   const delivery = hasRunners && hasRunnerList && hasFeature(company, "delivery");
   const value = useMemo<Store>(() => ({
-    me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore,
+    me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore, loadError, reload: loadAll,
     can: (p) => canRole(me.role, p),
     toast, insert, patch, patchMany, remove, patchCompany, reloadStaff,
     tripById: (id) => (id ? trips.find((t) => t.id === id) : undefined),
     shipById: (id) => (id ? shipments.find((s) => s.id === id) : undefined),
     tripShips: (t) => shipments.filter((s) => s.trip_id === t.id),
-  }), [me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore, toast, insert, patch, patchMany, remove, patchCompany, reloadStaff]);
+  }), [me, company, shipments, trips, vehicles, accounts, billPayments, claims, claimPayments, shipPayments, hasPart, hasRunners, runners, delivery, customers, hasCustomers, saveCustomer, expenses, hasExpenses, takePayment, logPayment, hasExtras, hasV9, staff, ready, loadingMore, loadError, loadAll, toast, insert, patch, patchMany, remove, patchCompany, reloadStaff]);
 
   return (
     <Ctx.Provider value={value}>

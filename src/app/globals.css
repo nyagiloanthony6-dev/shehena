@@ -1112,3 +1112,4 @@ button.lrow.cu-ship:hover{background:var(--sunk)}
 .loading-more{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:8px 12px;border-radius:10px;background:#EEF3FF;color:#23409A;font-size:13.5px}
 .spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;display:inline-block;animation:spin .8s linear infinite;flex:none}
 @keyframes spin{to{transform:rotate(360deg)}}
+.loading-more.warn{background:#FFF6E8;color:#8A4B00;justify-content:space-between}

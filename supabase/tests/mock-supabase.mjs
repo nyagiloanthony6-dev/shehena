@@ -182,6 +182,7 @@ http.createServer(async (req, res) => {
     const role = c.profile?.role;
     const wantRows = (req.headers.prefer || "").includes("return=representation");
     const out = (rows) => single ? (rows.length === 1 ? send(res, 200, rows[0]) : send(res, 406, { message: "JSON object requested, multiple (or no) rows returned", code: "PGRST116" })) : send(res, 200, rows);
+    if ((req.method === "GET") && process.env.MOCK_FLAKY && table === "shipments" && Number(url.searchParams.get("offset") || 0) > 0 && Math.random() < Number(process.env.MOCK_FLAKY)) { res.statusCode = 500; res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ message: "canceling statement due to statement timeout", code: "57014" })); }
     if (req.method === "GET" || req.method === "HEAD") {
       const rows = applyFilters(visible(c, table, db[table]), url.searchParams);
       if ((req.headers.prefer || "").includes("count=")) { const all = applyFilters(visible(c, table, db[table]), url.searchParams, true).length; res.setHeader("Content-Range", `${rows.length ? "0-" + (rows.length - 1) : "*"}/${all}`); }
