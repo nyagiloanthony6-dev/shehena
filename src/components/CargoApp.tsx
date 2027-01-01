@@ -191,7 +191,7 @@ function Shell({ isOwner, announcement, status, sub }: { isOwner: boolean; annou
           <div className="side-user">
             <div className="avatar">{initials(st.me.full_name)}</div>
             <div style={{ minWidth: 0 }}><div className="nm">{st.me.full_name}</div><span className="role">{ROLES[st.me.role]}{st.me.role === "agent" && st.me.station ? ` · ${regShort(st.me.station)}` : ""}</span></div>
-            <form action={signOut} style={{ marginLeft: "auto" }}><button className="iconbtn" type="submit" title="Sign out" aria-label="Sign out"><Icon name="logout" /></button></form>
+            <form action={signOut} onSubmit={() => { try { indexedDB.deleteDatabase("shehena-cache"); } catch {} }} style={{ marginLeft: "auto" }}><button className="iconbtn" type="submit" title="Sign out" aria-label="Sign out"><Icon name="logout" /></button></form>
           </div>
           <div className="credit">Developed by <b>Serengeti Labs</b></div>
         </aside>
@@ -202,7 +202,7 @@ function Shell({ isOwner, announcement, status, sub }: { isOwner: boolean; annou
               <span className="role">{ROLES[st.me.role]}{st.me.role === "agent" && st.me.station ? ` · ${regShort(st.me.station)}` : ""}</span>
               {isOwner && <a className="mtop-owner" href="/owner" title="Owner console">Owner</a>}
               {st.can("settings") && <button className="iconbtn" onClick={() => go("set")} title="Settings" aria-label="Settings"><Icon name="set" /></button>}
-              <form action={signOut}><button className="iconbtn" type="submit" title="Sign out" aria-label="Sign out"><Icon name="logout" /></button></form>
+              <form action={signOut} onSubmit={() => { try { indexedDB.deleteDatabase("shehena-cache"); } catch {} }}><button className="iconbtn" type="submit" title="Sign out" aria-label="Sign out"><Icon name="logout" /></button></form>
             </div>
           </header>
           <main className="wrap">

@@ -146,9 +146,12 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
    * The first page comes back on its own (so the screen can show the newest records at once);
    * the rest are fetched several pages at a time, and onPage is told each time more arrive.
    */
-  const fetchAll = useCallback(async (table: string, col: string, asc = false, onPage?: (rows: Record<string, unknown>[], done: boolean) => void) => {
-    const q1 = (from: number, to: number, count = false) =>
-      sb.from(table).select("*", count ? { count: "exact" } : undefined).order(col, { ascending: asc }).order("id", { ascending: true }).range(from, to);
+  const fetchAll = useCallback(async (table: string, col: string, asc = false, onPage?: (rows: Record<string, unknown>[], done: boolean) => void, since?: string) => {
+    const q1 = (from: number, to: number, count = false) => {
+      let x = sb.from(table).select("*", count ? { count: "exact" } : undefined);
+      if (since) x = x.gt("updated_at", since);
+      return x.order(col, { ascending: asc }).order("id", { ascending: true }).range(from, to);
+    };
     // A page that fails (weak signal, busy server) is asked for again, up to 3 times, before giving up.
     const q = async (from: number, to: number, count = false) => {
       let r = await q1(from, to, count);
@@ -190,41 +193,91 @@ export function StoreProvider({ me: initialMe, initialCompany, children }: { me:
     return { data: rows, error: null };
   }, [sb]);
 
+  const cacheKey = `v1:${initialCompany.id}:${me.id}`;
+  const firstLoad = useRef(true);
   const loadAll = useCallback(async () => {
     const num = (r: Record<string, unknown>) => ({ ...r, ...(["amount", "goods_value", "compensation"].reduce((o, k) => (k in r ? { ...o, [k]: Number(r[k]) } : o), {})) });
     const money = (rows: Record<string, unknown>[]) => rows.map((r) => ({ ...r, amount: Number(r.amount) }));
-    // Show the app as soon as the newest consignments and trucks are in; older history keeps loading behind.
-    let sFirst = false, tFirst = false;
-    const shown = () => { if (sFirst && tFirst) setReady(true); };
+    type Rows = Record<string, unknown>[];
+    type Snap = { mark?: string | null; shipments?: Rows; trips?: Rows; vehicles?: Rows; staff?: Rows; company?: Record<string, unknown>; shipPayments?: Rows; customers?: Rows; expenses?: Rows; runners?: Rows; extra?: Record<string, Rows>; flags?: Record<string, boolean> };
+    const snap: Snap = { extra: {}, flags: {} };
+    const { cacheGet, cacheSet } = await import("@/lib/cache");
+
+    // 1. This device's copy: show it at once.
+    const cached = firstLoad.current ? await cacheGet<Snap>(cacheKey) : undefined;
+    firstLoad.current = false;
+    if (cached?.shipments && cached.trips) {
+      setShipments(cached.shipments as unknown as Shipment[]); setTrips(cached.trips as unknown as Trip[]);
+      if (cached.vehicles) setVehicles(cached.vehicles as unknown as Vehicle[]);
+      if (cached.staff) setStaff(cached.staff as unknown as Profile[]);
+      if (cached.shipPayments) setShipPayments(cached.shipPayments as unknown as ShipPayment[]);
+      if (cached.customers) setCustomers(cached.customers as unknown as Customer[]);
+      if (cached.expenses) setExpenses(cached.expenses as unknown as Expense[]);
+      if (cached.runners) setRunners(cached.runners as unknown as Runner[]);
+      EXTRA.forEach((tb) => { if (cached.extra?.[tb]) setters[tb](cached.extra[tb] as unknown as Row[]); });
+      const f = cached.flags || {};
+      if (f.extras !== undefined) setHasExtras(f.extras); if (f.v9 !== undefined) setHasV9(f.v9); if (f.part !== undefined) setHasPart(f.part);
+      if (f.runners !== undefined) setHasRunners(f.runners); if (f.runnerList !== undefined) setHasRunnerList(f.runnerList);
+      if (f.customers !== undefined) setHasCustomers(f.customers); if (f.expenses !== undefined) setHasExpenses(f.expenses);
+      setReady(true);
+    }
     setLoadingMore(true);
+
+    // 2. Only what changed since last time (after update 0038), else everything.
+    const canDelta = !!cached?.mark && !(await sb.from("shipments").select("updated_at").limit(1)).error;
+    const since = canDelta ? new Date(new Date(cached!.mark!).getTime() - 60e3).toISOString() : undefined;
+    const merge = (old: Rows, changed: Rows, gone: Set<unknown>, col: string) => {
+      const m = new Map(old.map((x) => [x.id, x]));
+      for (const x of changed) m.set(x.id, x);
+      for (const id of gone) m.delete(id);
+      return [...m.values()].sort(byNewest(col) as (a: Record<string, unknown>, b: Record<string, unknown>) => number);
+    };
+    let gone = new Set<unknown>();
+    if (canDelta) {
+      const { data: del } = await sb.from("deleted_rows").select("row_id").gt("at", since!);
+      gone = new Set((del || []).map((d: { row_id: string }) => d.row_id));
+    }
+    let sFirst = !!cached, tFirst = !!cached;
+    const shown = () => { if (sFirst && tFirst) setReady(true); };
     const [s, t, v, p, c] = await Promise.all([
-      fetchAll("shipments", "received_at", false, (rows, done) => { if (rows.length || done) { setShipments(rows as unknown as Shipment[]); sFirst = true; shown(); } }),
-      fetchAll("trips", "created_at", false, (rows, done) => { if (rows.length || done) { setTrips(rows as unknown as Trip[]); tFirst = true; shown(); } }),
+      fetchAll("shipments", "received_at", false, (rows, done) => { if (!canDelta && (rows.length || done)) { setShipments(rows as unknown as Shipment[]); sFirst = true; shown(); } }, since),
+      fetchAll("trips", "created_at", false, (rows, done) => { if (!canDelta && (rows.length || done)) { setTrips(rows as unknown as Trip[]); tFirst = true; shown(); } }, since),
       sb.from("vehicles").select("*").order("plate"),
       sb.from("profiles").select("*").order("created_at"),
       sb.from("companies").select("*").eq("id", initialCompany.id).single(),
       Promise.all(EXTRA.map((tb) => fetchAll(tb, SORT[tb], ASC.has(tb)))).then((extra) => {
-        EXTRA.forEach((tb, i) => setters[tb](((extra[i].data || []) as Record<string, unknown>[]).map(num) as unknown as Row[]));
-        setHasExtras(!extra[0].error);
+        EXTRA.forEach((tb, i) => { const rows = ((extra[i].data || []) as Rows).map(num); snap.extra![tb] = rows; setters[tb](rows as unknown as Row[]); });
+        setHasExtras(!extra[0].error); snap.flags!.extras = !extra[0].error;
       }),
-      sb.from("trips").select("rent_cost").limit(1).then((x: { error: unknown }) => setHasV9(!x.error)),
-      fetchAll("shipment_payments", "paid_at").then((sp) => { setHasPart(!sp.error); setShipPayments(money(sp.data || []) as unknown as ShipPayment[]); }),
-      sb.from("shipments").select("runner_name").limit(1).then((x: { error: unknown }) => setHasRunners(!x.error)),
-      sb.from("runners").select("*").order("name").then((rl: { error: unknown; data: unknown[] | null }) => { setHasRunnerList(!rl.error); setRunners((rl.data || []) as Runner[]); }),
-      fetchAll("customers", "created_at").then((cu) => { setHasCustomers(!cu.error); if (!cu.error && cu.data) setCustomers(cu.data as unknown as Customer[]); }),
-      fetchAll("expenses", "spent_on").then((ex) => { setHasExpenses(!ex.error); if (!ex.error && ex.data) setExpenses(money(ex.data) as unknown as Expense[]); }),
+      sb.from("trips").select("rent_cost").limit(1).then((x: { error: unknown }) => { setHasV9(!x.error); snap.flags!.v9 = !x.error; }),
+      fetchAll("shipment_payments", "paid_at").then((sp) => { setHasPart(!sp.error); snap.flags!.part = !sp.error; const rows = money(sp.data || []); snap.shipPayments = rows; setShipPayments(rows as unknown as ShipPayment[]); }),
+      sb.from("shipments").select("runner_name").limit(1).then((x: { error: unknown }) => { setHasRunners(!x.error); snap.flags!.runners = !x.error; }),
+      sb.from("runners").select("*").order("name").then((rl: { error: unknown; data: unknown[] | null }) => { setHasRunnerList(!rl.error); snap.flags!.runnerList = !rl.error; snap.runners = (rl.data || []) as Rows; setRunners((rl.data || []) as Runner[]); }),
+      fetchAll("customers", "created_at").then((cu) => { setHasCustomers(!cu.error); snap.flags!.customers = !cu.error; if (!cu.error && cu.data) { snap.customers = cu.data; setCustomers(cu.data as unknown as Customer[]); } }),
+      fetchAll("expenses", "spent_on").then((ex) => { setHasExpenses(!ex.error); snap.flags!.expenses = !ex.error; if (!ex.error && ex.data) { const rows = money(ex.data); snap.expenses = rows; setExpenses(rows as unknown as Expense[]); } }),
     ]);
     // Recent work is already on screen; only say so if older records are missing, with a way to try again.
     setLoadError(s.error || t.error || v.error ? String((s.error || t.error || v.error as { message?: string })?.message || "connection") : "");
+    let ships = s.data as Rows | null, trs = t.data as Rows | null;
+    if (canDelta) {
+      if (!s.error && ships) ships = merge(cached!.shipments!, ships, gone, "received_at");
+      if (!t.error && trs) trs = merge(cached!.trips!, trs, gone, "created_at");
+    }
     // Keep what is on screen if a reload fails (weak signal), instead of emptying the lists.
-    if (!s.error && s.data) setShipments(s.data as unknown as Shipment[]);
-    if (!t.error && t.data) setTrips(t.data as unknown as Trip[]);
+    if (!s.error && ships) setShipments(ships as unknown as Shipment[]);
+    if (!t.error && trs) setTrips(trs as unknown as Trip[]);
     if (!v.error && v.data) setVehicles(v.data as Vehicle[]);
     if (!p.error && p.data) setStaff(p.data as Profile[]);
     if (c.data) setCompany(c.data as Company);
     setReady(true);
     setLoadingMore(false);
-  }, [sb, initialCompany.id, toast, setters, fetchAll]);
+    // 3. Save this device's copy for next time (only a complete, error-free load).
+    if (!s.error && !t.error && ships && trs) {
+      const newest = (rows: Rows) => rows.reduce((m, x) => (String(x.updated_at || "") > m ? String(x.updated_at || "") : m), "");
+      const mark = [newest(ships), newest(trs)].sort().pop() || null;
+      cacheSet(cacheKey, { ...snap, mark: mark || null, shipments: ships, trips: trs, vehicles: v.data || cached?.vehicles, staff: p.data || cached?.staff, company: c.data || undefined });
+    }
+  }, [sb, initialCompany.id, setters, fetchAll, cacheKey]);
 
   const reloadStaff = useCallback(async () => {
     const { data } = await sb.from("profiles").select("*").order("created_at");

@@ -3,7 +3,7 @@
 import http from "node:http";
 import crypto from "node:crypto";
 
-const db = { sms_provider: [], sms_client_logins: [], campaigns: [], campaign_messages: [], sms_optout: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30, wa_account: "", wa_templates: {}, mk_templates: [] }],
+const db = { sms_provider: [], sms_client_logins: [], deleted_rows: [], campaigns: [], campaign_messages: [], sms_optout: [], sms_log: [], sms_topups: [], expenses: [], customers: [], companies: [], profiles: [], vehicles: [], trips: [], shipments: [], company_accounts: [], owner_audit: [], leads: [], platform_settings: [{ id: 1, signup_open: true, announcement: "", announcement_updated_at: null, trial_days: 14, grace_days: 7, auto_suspend: true, billing_instructions: "", truck_price: 50000, min_fee: 80000, sms_price: 30, wa_account: "", wa_templates: {}, mk_templates: [] }],
   billing_bands: [[0, 1, 80000], [2, 3, 150000], [4, 6, 250000], [7, 10, 350000], [11, null, 450000]].map(([min_trucks, max_trucks, monthly_fee], i) => ({ id: i + 1, min_trucks, max_trucks, monthly_fee })),
   billing_payments: [], sales_agents: [], commissions: [], agent_payouts: [],
   bill_accounts: [], bill_payments: [], claims: [], claim_payments: [], shipment_payments: [], runners: [] };
@@ -45,6 +45,7 @@ function applyFilters(rows, params, noPage = false) {
     if (["select", "order", "limit", "offset", "columns", "on_conflict"].includes(k)) continue;
     if (v === "is.null") out = out.filter((r) => r[k] == null);
     else if (v.startsWith("eq.")) out = out.filter((r) => String(r[k]) === v.slice(3));
+    else if (v.startsWith("gt.")) out = out.filter((r) => String(r[k] ?? "") > v.slice(3));
     else if (v.startsWith("gte.")) out = out.filter((r) => String(r[k]) >= v.slice(4) || Number(r[k]) >= Number(v.slice(4)));
     else if (v.startsWith("in.(")) { const set = v.slice(4, -1).split(",").map((x) => x.replace(/^"|"$/g, "")); out = out.filter((r) => set.includes(String(r[k]))); }
   }
@@ -191,7 +192,7 @@ http.createServer(async (req, res) => {
     }
     if (req.method === "POST") {
       const b = await readBody(req);
-      const list = (Array.isArray(b) ? b : [b]).map((r) => ({ id: crypto.randomUUID(), created_at: new Date().toISOString(), ...DEFAULTS[table], ...r }));
+      const list = (Array.isArray(b) ? b : [b]).map((r) => ({ id: crypto.randomUUID(), created_at: new Date().toISOString(), ...(["shipments", "trips"].includes(table) ? { updated_at: new Date().toISOString() } : {}), ...DEFAULTS[table], ...r }));
       if (SERVICE_ONLY.includes(table) && !c.service) return send(res, 403, { message: "permission denied" });
       if ((req.headers.prefer || "").includes("merge-duplicates") && PK[table]) {
         const out2 = list.map((r) => { const ex = db[table].find((x) => x[PK[table]] === r[PK[table]]); if (ex) { Object.assign(ex, r); return ex; } db[table].push(r); return r; });
@@ -234,13 +235,14 @@ http.createServer(async (req, res) => {
       if (table === "shipments") for (const r of rows) { const n = { ...r, ...b }; const e = syncPaid(n, r); if (e) return send(res, 400, { message: e }); synced.set(r, n); }
       if (table === "shipments" && rows.some((r) => { const n = synced.get(r) || { ...r, ...b }; return n.status === "collected" && !["paid", "bill"].includes(n.pay); }))
         return send(res, 400, { message: "Record the payment before releasing the goods" });
-      rows.forEach((r) => Object.assign(r, synced.get(r) || b));
+      rows.forEach((r) => Object.assign(r, synced.get(r) || b, ["shipments", "trips"].includes(table) ? { updated_at: new Date().toISOString() } : {}));
       return wantRows || single ? out(rows) : send(res, 204);
     }
     if (req.method === "DELETE") {
       if (!c.service && role !== "admin") return send(res, 204);
       const rows = applyFilters(visible(c, table, db[table]), url.searchParams);
       db[table] = db[table].filter((r) => !rows.includes(r));
+      if (["shipments", "trips"].includes(table)) for (const x of rows) db.deleted_rows.push({ id: db.deleted_rows.length + 1, company_id: x.company_id, tbl: table, row_id: x.id, at: new Date().toISOString() });
       if (table === "companies") for (const co of rows) {
         for (const t of Object.keys(db)) if (Array.isArray(db[t]) && t !== "companies") {
           if (["billing_payments", "commissions", "owner_audit", "leads"].includes(t)) db[t].forEach((r) => { if (r.company_id === co.id) r.company_id = null; });
