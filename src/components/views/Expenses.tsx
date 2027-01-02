@@ -361,7 +361,20 @@ export default function Expenses() {
       </div>
       <Pager pager={pager} />
       {hasExpenses && !expenses.length && <div className="empty"><h3>No expenses yet</h3><p>Record trip charges like TRA and Mizani, and office costs like wages and security, with the form above.</p></div>}
-      {expenses.length > 0 && !list.length && <div className="empty"><h3>Nothing here</h3><p>Choose another period or clear the filters.</p></div>}
+      {expenses.length > 0 && !list.length && (() => {
+        const lastN = expenses.filter((e) => { const d = new Date(); const lm = new Date(d.getFullYear(), d.getMonth(), 0); return e.spent_on >= localDay(new Date(lm.getFullYear(), lm.getMonth(), 1)) && e.spent_on <= localDay(lm); }).length;
+        const filtered = kind || office || cat || q.trim();
+        return (
+          <div className="empty">
+            <h3>No expenses in {periodName?.toLowerCase()}{filtered ? " with these filters" : ""}</h3>
+            <p>{expenses.length.toLocaleString("en-US")} expense{expenses.length === 1 ? " is" : "s are"} recorded in all.{period === "month" && lastN ? ` ${lastN} in last month.` : ""}</p>
+            <div className="actions" style={{ justifyContent: "center" }}>
+              {filtered && <button className="btn" onClick={() => { setKind(""); setOffice(""); setCat(""); setQ(""); }}>Clear filters</button>}
+              {period !== "last" && lastN > 0 && <button className="btn primary" onClick={() => setPeriod("last")}>Show last month</button>}
+              {period !== "all" && <button className="btn" onClick={() => setPeriod("all")}>Show all time</button>}
+            </div>
+          </div>);
+      })()}
     </section>
   );
 }
